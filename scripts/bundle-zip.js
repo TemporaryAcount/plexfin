@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -82,5 +83,15 @@ endRecord.writeUInt32LE(centralSize, 12);
 endRecord.writeUInt32LE(offset, 16);
 endRecord.writeUInt16LE(0, 20);
 
-fs.writeFileSync(outZip, Buffer.concat([...localParts, ...centralParts, endRecord]));
-console.log(`Packaged ${files.length} files into ${path.basename(outZip)} with POSIX paths`);
+const zipBuffer = Buffer.concat([...localParts, ...centralParts, endRecord]);
+fs.writeFileSync(outZip, zipBuffer);
+
+const sha256 = crypto.createHash('sha256').update(zipBuffer).digest('hex');
+const otaPath = path.join(rootDir, 'plexfin-ota.json');
+if (fs.existsSync(otaPath)) {
+  const ota = JSON.parse(fs.readFileSync(otaPath, 'utf8'));
+  ota.checksum = sha256;
+  fs.writeFileSync(otaPath, `${JSON.stringify(ota, null, 2)}\n`, 'utf8');
+}
+
+console.log(`Packaged ${files.length} files into ${path.basename(outZip)} with POSIX paths (sha256: ${sha256})`);

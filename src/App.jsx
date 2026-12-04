@@ -62,7 +62,7 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.2.8';
+const CURRENT_APP_VERSION = '1.2.9';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
@@ -506,6 +506,7 @@ export default function App() {
             notes: manifest.notes || 'New version available.',
             apkUrl: manifest.apkUrl || '',
             bundleUrl: manifest.bundleUrl || '',
+            checksum: manifest.checksum || '',
             mandatory: Boolean(manifest.mandatory)
           });
           setOtaModalOpen(true);
@@ -563,17 +564,23 @@ export default function App() {
         setOtaDownloadStatus(pct >= 100 ? 'Applying update...' : `Downloading update... ${pct}%`);
       });
 
-      const downloadedBundle = await CapacitorUpdater.download({
+      const downloadOpts = {
         url: bundleUrl,
         version: pendingOtaUpdate.version
-      });
+      };
+      if (pendingOtaUpdate.checksum) {
+        downloadOpts.checksum = pendingOtaUpdate.checksum;
+      }
+      const downloadedBundle = await CapacitorUpdater.download(downloadOpts);
 
       setOtaDownloadProgress(100);
       setOtaDownloadStatus('Applying update...');
       await CapacitorUpdater.set(downloadedBundle);
     } catch (err) {
-      const detail = err?.message || (typeof err === 'string' ? err : JSON.stringify(err));
-      setOtaDownloadError(`Failed to download from: ${bundleUrl}\n${detail}`);
+      const detail =
+        [err?.message, err?.errorMessage, err?.code].filter(Boolean).join('\n') ||
+        (typeof err === 'string' ? err : JSON.stringify(err));
+      setOtaDownloadError(detail);
       setOtaDownloadStatus('');
       setOtaUpdating(false);
     } finally {
