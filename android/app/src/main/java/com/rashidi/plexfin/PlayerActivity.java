@@ -254,7 +254,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         // IPv4-first DNS prevents mobile IPv6 stalls when connecting to Meshnet/LAN IPv4 servers
         Dns ipv4FirstDns = hostname -> {
-            List<InetAddress> addresses = Arrays.asList(Dns.SYSTEM.lookup(hostname));
+            List<InetAddress> addresses = Dns.SYSTEM.lookup(hostname);
             List<InetAddress> sorted = new ArrayList<>(addresses.size());
             for (InetAddress addr : addresses) {
                 if (addr instanceof Inet4Address) sorted.add(addr);
