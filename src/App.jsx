@@ -62,7 +62,7 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.2.9';
+const CURRENT_APP_VERSION = '1.3.0';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
@@ -413,8 +413,7 @@ export default function App() {
   // ==========================================================================
   // OTA UPDATE SYSTEM (REAL MANIFEST CHECK + RELEASE NOTES POP-UP)
   // ==========================================================================
-  const OTA_MANIFEST_URL =
-    'https://raw.githubusercontent.com/TemporaryAcount/plexfin/main/plexfin-ota.json';
+  const OTA_MANIFEST_URL = 'https://plexfin.pages.dev/plexfin-ota.json';
   const [otaConfig, setOtaConfig] = useState(() => {
     const saved = loadStoredJson('plexfin_ota_config', null);
     if (!saved || typeof saved !== 'object') {
@@ -447,7 +446,7 @@ export default function App() {
   const [manifestDraft, setManifestDraft] = useState({
     version: '1.3.0',
     channel: 'Stable',
-    bundleUrl: 'https://github.com/TemporaryAcount/plexfin/raw/refs/heads/main/plexfin-bundle.zip',
+    bundleUrl: 'https://plexfin.pages.dev/plexfin-bundle.zip',
     notes: '• Added new features and bug fixes',
     mandatory: false
   });
@@ -479,7 +478,7 @@ export default function App() {
       setOtaStatusIsError(false);
 
       try {
-        const cacheBuster = url.includes('?') ? `&_t=${Date.now()}` : `?_t=${Date.now()}`;
+        const cacheBuster = url.includes('?') ? `&t=${Date.now()}` : `?t=${Date.now()}`;
         const res = await fetch(`${url}${cacheBuster}`, { cache: 'no-store' });
         if (!res.ok) throw new Error(`Server returned HTTP ${res.status}`);
 

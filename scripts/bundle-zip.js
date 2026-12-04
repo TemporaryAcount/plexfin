@@ -92,6 +92,8 @@ if (fs.existsSync(otaPath)) {
   const ota = JSON.parse(fs.readFileSync(otaPath, 'utf8'));
   ota.checksum = sha256;
   fs.writeFileSync(otaPath, `${JSON.stringify(ota, null, 2)}\n`, 'utf8');
+  fs.copyFileSync(otaPath, path.join(distDir, 'plexfin-ota.json'));
 }
+fs.copyFileSync(outZip, path.join(distDir, 'plexfin-bundle.zip'));
 
 console.log(`Packaged ${files.length} files into ${path.basename(outZip)} with POSIX paths (sha256: ${sha256})`);

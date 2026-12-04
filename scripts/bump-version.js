@@ -26,7 +26,7 @@ fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
 if (fs.existsSync(otaPath)) {
   const ota = JSON.parse(fs.readFileSync(otaPath, 'utf8'));
   ota.version = nextVersion;
-  ota.bundleUrl = 'https://github.com/TemporaryAcount/plexfin/raw/refs/heads/main/plexfin-bundle.zip';
+  ota.bundleUrl = 'https://plexfin.pages.dev/plexfin-bundle.zip';
   fs.writeFileSync(otaPath, `${JSON.stringify(ota, null, 2)}\n`, 'utf8');
 }
 
