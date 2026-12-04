@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && npm run bundle",
+    "bundle": "powershell -NoProfile -Command \"Compress-Archive -Path dist/* -DestinationPath plexfin-bundle.zip -Force\"",
     "lint": "oxlint",
     "preview": "vite preview"
   },
@@ -13,6 +14,7 @@
     "@capacitor/android": "^9.0.0",
     "@capacitor/cli": "^9.0.0",
     "@capacitor/core": "^9.0.0",
+    "@capgo/capacitor-updater": "^9.0.1",
     "lucide-react": "^1.86.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

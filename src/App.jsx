@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import {
   Play,
   Info,
@@ -440,13 +442,16 @@ export default function App() {
   const [checkingOta, setCheckingOta] = useState(false);
   const [lastOtaCheck, setLastOtaCheck] = useState('Never');
   const [otaUpdating, setOtaUpdating] = useState(false);
+  const [otaDownloadProgress, setOtaDownloadProgress] = useState(0);
+  const [otaDownloadStatus, setOtaDownloadStatus] = useState('');
+  const [otaDownloadError, setOtaDownloadError] = useState('');
 
   // Manifest Generator (to publish updates from your PC to the phone app)
   const [showManifestBuilder, setShowManifestBuilder] = useState(false);
   const [manifestDraft, setManifestDraft] = useState({
     version: '1.3.0',
     channel: 'Stable',
-    apkUrl: 'https://github.com/TemporaryAcount/plexfin/releases/latest/download/Plexfin.apk',
+    bundleUrl: 'https://raw.githubusercontent.com/TemporaryAcount/plexfin/main/plexfin-bundle.zip',
     notes: '• Added new features and bug fixes',
     mandatory: false
   });
@@ -459,7 +464,7 @@ export default function App() {
           version: manifestDraft.version.trim().replace(/^v/i, '') || '1.3.0',
           channel: manifestDraft.channel,
           mandatory: manifestDraft.mandatory,
-          apkUrl: manifestDraft.apkUrl.trim(),
+          bundleUrl: manifestDraft.bundleUrl.trim(),
           notes: manifestDraft.notes.trim()
         },
         null,
@@ -541,31 +546,60 @@ export default function App() {
     [otaConfig.manifestUrl, otaConfig.channel]
   );
 
-  // Auto-check OTA manifest on app launch if enabled
+  // Notify CapacitorUpdater that the current bundle booted cleanly + auto-check OTA manifest
   useEffect(() => {
+    if (Capacitor.isNativePlatform()) {
+      CapacitorUpdater.notifyAppReady().catch(() => {});
+    }
     if (otaConfig.autoCheck && otaConfig.manifestUrl.trim()) {
       handleCheckOtaUpdate(true);
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Triggered when user taps "Update Now" in the Release Notes pop-up
-  const handleApplyOtaUpdate = () => {
-    if (!pendingOtaUpdate) return;
-    setOtaUpdating(true);
+  // Triggered when user taps "Install Update" in the Release Notes pop-up
+  const handleApplyOtaUpdate = async () => {
+    if (!pendingOtaUpdate || otaUpdating) return;
+    const bundleUrl = (pendingOtaUpdate.bundleUrl || '').trim();
+    if (!bundleUrl) {
+      setOtaDownloadError('Update manifest is missing a bundleUrl.');
+      return;
+    }
+    if (!Capacitor.isNativePlatform()) {
+      setOtaDownloadError('In-app OTA bundle updates can only be installed inside the Android app.');
+      return;
+    }
 
-    if (pendingOtaUpdate.apkUrl) {
-      // Opens the new APK download directly on Android to install the update
-      window.open(pendingOtaUpdate.apkUrl, '_system');
-      setTimeout(() => {
-        setOtaUpdating(false);
-        setOtaModalOpen(false);
-        setNewArrivalBanner(`Downloading Plexfin v${pendingOtaUpdate.version} APK...`);
-      }, 800);
-    } else if (pendingOtaUpdate.bundleUrl) {
-      window.location.href = pendingOtaUpdate.bundleUrl;
-    } else {
+    setOtaUpdating(true);
+    setOtaDownloadError('');
+    setOtaDownloadProgress(0);
+    setOtaDownloadStatus('Downloading update... 0%');
+
+    let listenerHandle = null;
+    try {
+      listenerHandle = await CapacitorUpdater.addListener('download', (event) => {
+        const pct = Math.max(0, Math.min(100, Math.round(Number(event?.percent || 0))));
+        setOtaDownloadProgress(pct);
+        setOtaDownloadStatus(pct >= 100 ? 'Applying update...' : `Downloading update... ${pct}%`);
+      });
+
+      const downloadedBundle = await CapacitorUpdater.download({
+        url: bundleUrl,
+        version: pendingOtaUpdate.version
+      });
+
+      setOtaDownloadProgress(100);
+      setOtaDownloadStatus('Applying update...');
+      await CapacitorUpdater.set(downloadedBundle);
+    } catch (err) {
+      setOtaDownloadError(err?.message || 'Failed to download or apply update.');
+      setOtaDownloadStatus('');
       setOtaUpdating(false);
-      setOtaStatusMessage('Update manifest is missing an apkUrl or bundleUrl.');
+    } finally {
+      if (listenerHandle?.remove) {
+        try {
+          await listenerHandle.remove();
+        } catch {}
+      }
     }
   };
 
@@ -1067,6 +1101,40 @@ export default function App() {
             </div>
           </div>
 
+          {(otaUpdating || otaDownloadStatus || otaDownloadError) && (
+            <div
+              style={{ backgroundColor: theme.inputBg, borderColor: theme.border }}
+              className="mt-4 rounded-xl border p-3.5 space-y-2"
+            >
+              {otaDownloadError ? (
+                <div className="flex items-start gap-2 text-xs text-red-400 font-medium">
+                  <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+                  <span>{otaDownloadError}</span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span style={{ color: theme.textPrimary }}>
+                      {otaDownloadStatus || `Downloading update... ${otaDownloadProgress}%`}
+                    </span>
+                    <span style={{ color: theme.accent }} className="font-mono">
+                      {otaDownloadProgress}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      style={{
+                        width: `${otaDownloadProgress}%`,
+                        backgroundColor: theme.accent
+                      }}
+                      className="h-full rounded-full transition-all duration-200"
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           <div className="mt-6 flex items-center gap-3">
             {!pendingOtaUpdate.mandatory && (
               <button
@@ -1077,7 +1145,7 @@ export default function App() {
                   color: theme.textPrimary,
                   borderColor: theme.border
                 }}
-                className="flex-1 rounded-xl px-4 py-3 text-xs font-extrabold border"
+                className="flex-1 rounded-xl px-4 py-3 text-xs font-extrabold border disabled:opacity-50"
               >
                 Later
               </button>
@@ -1089,7 +1157,7 @@ export default function App() {
               className="flex-[2] flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-black shadow-lg active:scale-95 transition-all disabled:opacity-60"
             >
               <Download className="h-4 w-4" />
-              {otaUpdating ? 'Opening Update...' : 'Update Now'}
+              {otaUpdating ? otaDownloadStatus || 'Downloading...' : 'Install Update'}
             </button>
           </div>
         </div>
@@ -2390,11 +2458,11 @@ export default function App() {
                       />
                       <input
                         type="text"
-                        value={manifestDraft.apkUrl}
+                        value={manifestDraft.bundleUrl}
                         onChange={(e) =>
-                          setManifestDraft((d) => ({ ...d, apkUrl: e.target.value }))
+                          setManifestDraft((d) => ({ ...d, bundleUrl: e.target.value }))
                         }
-                        placeholder="APK download URL"
+                        placeholder="Bundle zip URL (plexfin-bundle.zip)"
                         style={{
                           backgroundColor: theme.surface,
                           color: theme.textPrimary,
