@@ -26,7 +26,14 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         int bgColor = Color.parseColor("#070B14");
         getWindow().setBackgroundDrawable(new ColorDrawable(bgColor));
-        getWindow().getDecorView().setBackgroundColor(bgColor);
+        android.view.View decorView = getWindow().getDecorView();
+        decorView.setBackgroundColor(bgColor);
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().setBackgroundColor(bgColor);
+            if (getBridge().getWebView().getParent() instanceof android.view.View) {
+                ((android.view.View) getBridge().getWebView().getParent()).setBackgroundColor(bgColor);
+            }
+        }
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
