@@ -549,14 +549,18 @@ export const buildJellyfinPlaybackUrl = (
     return `${cleanBase}/Videos/${encodeURIComponent(jellyfinItemId)}/stream?${params.toString()}`;
   }
 
-  // Adaptive HLS transcode on Meshnet or when a lower bitrate is selected
+  // Adaptive HLS transcode (or instant remux/stream-copy when compatible) on Meshnet or lower bitrate
   const params = new URLSearchParams({
     MediaSourceId: mediaSourceId,
     DeviceId: 'plexfin-android',
-    VideoCodec: 'h264',
-    AudioCodec: 'aac',
+    VideoCodec: 'h264,hevc',
+    AudioCodec: 'aac,mp3',
+    AllowVideoStreamCopy: 'true',
+    AllowAudioStreamCopy: 'true',
+    EnableAutoStreamCopy: 'true',
     TranscodingMaxAudioChannels: '2',
     SegmentContainer: 'ts',
+    SegmentLength: '3',
     MinSegments: '1',
     BreakOnNonKeyFrames: 'True',
     api_key: apiKey

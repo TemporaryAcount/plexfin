@@ -273,7 +273,7 @@ public class PlayerActivity extends AppCompatActivity {
             .setConstantBitrateSeekingEnabled(true);
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15000, 50000, 1000, 2000)
+            .setBufferDurationsMs(8000, 35000, 500, 1500)
             .build();
 
         DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this)
@@ -288,7 +288,11 @@ public class PlayerActivity extends AppCompatActivity {
         playerView.setResizeMode(resizeModes[resizeIndex]);
         player.setPlaybackSpeed(speedSteps[speedIndex]);
 
-        MediaItem mediaItem = MediaItem.fromUri(Uri.parse(streamUrl));
+        MediaItem.Builder mediaItemBuilder = new MediaItem.Builder().setUri(Uri.parse(streamUrl));
+        if (streamUrl.contains(".m3u8")) {
+            mediaItemBuilder.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8);
+        }
+        MediaItem mediaItem = mediaItemBuilder.build();
         player.setMediaItem(mediaItem);
         if (resumePositionMs > 5000L) {
             player.seekTo(resumePositionMs);
