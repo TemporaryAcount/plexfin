@@ -1,19 +1,27 @@
 package com.rashidi.plexfin;
 
+import android.graphics.Color;
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.SystemBarStyle;
+import androidx.core.view.WindowCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        EdgeToEdge.enable(
+            this,
+            SystemBarStyle.dark(Color.TRANSPARENT),
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        );
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         registerPlugin(WebDavPlugin.class);
         registerPlugin(SmbPlugin.class);
         registerPlugin(NativePlayerPlugin.class);
         super.onCreate(savedInstanceState);
-        EdgeToEdge.enable(this);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override

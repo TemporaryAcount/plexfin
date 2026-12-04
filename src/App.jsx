@@ -62,7 +62,7 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.2.4';
+const CURRENT_APP_VERSION = '1.2.5';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
@@ -415,12 +415,16 @@ export default function App() {
   // ==========================================================================
   const OTA_MANIFEST_URL =
     'https://raw.githubusercontent.com/TemporaryAcount/plexfin/main/plexfin-ota.json';
-  const [otaConfig, setOtaConfig] = useState(() =>
-    loadStoredJson('plexfin_ota_config', {
-      channel: 'Stable',
-      autoCheck: true
-    })
-  );
+  const [otaConfig, setOtaConfig] = useState(() => {
+    const saved = loadStoredJson('plexfin_ota_config', null);
+    if (!saved || typeof saved !== 'object') {
+      return { channel: 'Stable', autoCheck: true };
+    }
+    return {
+      channel: saved.channel || 'Stable',
+      autoCheck: typeof saved.autoCheck === 'boolean' ? saved.autoCheck : true
+    };
+  });
   useEffect(() => {
     try {
       localStorage.setItem('plexfin_ota_config', JSON.stringify(otaConfig));
@@ -1148,15 +1152,16 @@ export default function App() {
   return (
     <div
       style={{ backgroundColor: theme.bg, color: theme.textPrimary }}
-      className="min-h-screen pb-24 sm:pb-8 flex flex-col transition-colors duration-300"
+      className="min-h-dvh pb-[calc(6rem+env(safe-area-inset-bottom))] sm:pb-8 flex flex-col transition-colors duration-300"
     >
       {/* TOP HEADER */}
       <header
         style={{
           backgroundColor: theme.isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(18, 20, 23, 0.88)',
-          borderColor: theme.border
+          borderColor: theme.border,
+          paddingTop: 'calc(0.875rem + env(safe-area-inset-top))'
         }}
-        className="sticky top-0 z-30 flex items-center justify-between backdrop-blur-xl border-b px-4 sm:px-8 py-3.5"
+        className="sticky top-0 z-30 flex items-center justify-between backdrop-blur-xl border-b px-4 sm:px-8 pb-3.5"
       >
         <div className="flex items-center gap-3">
           <div
@@ -2461,9 +2466,10 @@ export default function App() {
       <nav
         style={{
           backgroundColor: theme.isLight ? 'rgba(255, 255, 255, 0.95)' : 'rgba(18, 20, 23, 0.95)',
-          borderColor: theme.border
+          borderColor: theme.border,
+          paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom))'
         }}
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around backdrop-blur-xl border-t py-2 px-1"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around backdrop-blur-xl border-t pt-2 px-1"
       >
         {[
           { id: 'home', label: 'Home', icon: Home },
