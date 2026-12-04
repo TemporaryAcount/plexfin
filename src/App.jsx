@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { StatusBar, Style } from '@capacitor/status-bar';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import {
   Play,
@@ -62,7 +63,7 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.3.1';
+const CURRENT_APP_VERSION = '1.3.3';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
@@ -527,9 +528,16 @@ export default function App() {
     [otaConfig.channel]
   );
 
-  // Notify CapacitorUpdater that the current bundle booted cleanly + auto-check OTA manifest
+  // Configure edge-to-edge StatusBar, notify CapacitorUpdater on boot + auto-check OTA manifest
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
+      (async () => {
+        try {
+          await StatusBar.setOverlaysWebView({ overlay: true });
+          await StatusBar.setStyle({ style: Style.Dark });
+          await StatusBar.setBackgroundColor({ color: '#070B14' });
+        } catch {}
+      })();
       CapacitorUpdater.notifyAppReady().catch(() => {});
     }
     if (otaConfig.autoCheck) {
@@ -1164,9 +1172,9 @@ export default function App() {
       {/* TOP HEADER */}
       <header
         style={{
-          backgroundColor: theme.isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(18, 20, 23, 0.88)',
+          backgroundColor: theme.isLight ? 'rgba(255, 255, 255, 0.92)' : '#070B14',
           borderColor: theme.border,
-          paddingTop: 'calc(0.875rem + env(safe-area-inset-top))'
+          paddingTop: 'max(env(safe-area-inset-top), 28px)'
         }}
         className="sticky top-0 z-30 flex items-center justify-between backdrop-blur-xl border-b px-4 sm:px-8 pb-3.5"
       >
