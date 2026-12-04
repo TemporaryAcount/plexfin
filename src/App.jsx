@@ -68,7 +68,8 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.3.13';
+const CURRENT_APP_VERSION = '1.3.14';
+const AI_WORKER_URL = 'https://plexfin.rashidirogers.workers.dev';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
@@ -2584,6 +2585,7 @@ export default function App() {
         item={selectedItem}
         theme={theme}
         tmdbToken={nasConfig.tmdbApiKey || DEFAULT_TMDB_KEY}
+        aiWorkerUrl={AI_WORKER_URL}
         resolvedNasPath={selectedItem ? getResolvedNasPath(selectedItem) : ''}
         onPlay={(itemToPlay) => {
           setPlayingItem(itemToPlay);
@@ -2602,6 +2604,19 @@ export default function App() {
             prev && prev.Id === itemId ? applyMetadataToItem(prev, meta) : prev
           );
           setNewArrivalBanner(`Updated match for "${meta.name}"`);
+        }}
+        onApplyAiUpdate={(itemId, patch, bannerMessage) => {
+          setItems((prev) => {
+            const next = prev.map((x) => (x.Id === itemId ? { ...x, ...patch } : x));
+            saveLibraryToDb(next);
+            return next;
+          });
+          setSelectedItem((prev) =>
+            prev && prev.Id === itemId ? { ...prev, ...patch } : prev
+          );
+          if (bannerMessage) {
+            setNewArrivalBanner(bannerMessage);
+          }
         }}
         onClose={() => setSelectedItem(null)}
       />

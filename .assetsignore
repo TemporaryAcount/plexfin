@@ -1,0 +1,9 @@
+worker.js
+wrangler.jsonc
+src/
+node_modules/
+android/
+.git/
+scripts/
+backups/
+*.apk

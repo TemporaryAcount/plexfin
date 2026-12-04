@@ -2,11 +2,14 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import {
   ArrowLeft,
   Check,
+  Eye,
   HardDrive,
+  ImagePlus,
   Play,
   RefreshCw,
   Search,
   Server,
+  Sparkles,
   Star,
   Wifi,
   X
@@ -33,6 +36,37 @@ const formatFileSize = (bytes) => {
   if (gb >= 1) return `${gb.toFixed(1)} GB`;
   const mb = bytes / (1024 * 1024);
   return `${Math.round(mb)} MB`;
+};
+
+const prepareImageDataUrlForVision = async (url) => {
+  if (!url) return null;
+  if (url.startsWith('data:')) return url;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const bitmapUrl = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = bitmapUrl;
+      });
+      const maxDim = 768;
+      const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round((img.width || maxDim) * scale));
+      canvas.height = Math.max(1, Math.round((img.height || maxDim) * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg', 0.82);
+    } finally {
+      URL.revokeObjectURL(bitmapUrl);
+    }
+  } catch {
+    return null;
+  }
 };
 
 // ============================================================================
@@ -349,11 +383,13 @@ export const DetailModal = memo(function DetailModal({
   item,
   theme,
   tmdbToken,
+  aiWorkerUrl,
   resolvedNasPath,
   onPlay,
   onPlayEpisode,
   onToggleWatched,
   onApplyManualMatch,
+  onApplyAiUpdate,
   onClose
 }) {
   const seasons = useMemo(() => {
@@ -386,13 +422,111 @@ export const DetailModal = memo(function DetailModal({
   const [searchingMatch, setSearchingMatch] = useState(false);
   const [applyingCandidateId, setApplyingCandidateId] = useState('');
 
+  // Workers AI state
+  const [aiBusyAction, setAiBusyAction] = useState('');
+  const [aiError, setAiError] = useState('');
+  const [visionResult, setVisionResult] = useState(null);
+
   useEffect(() => {
     setSelectedSeason(defaultSeason);
     setSelectedVersionIdx(0);
     setFixMatchOpen(false);
     setMatchCandidates([]);
     setApplyingCandidateId('');
+    setAiBusyAction('');
+    setAiError('');
+    setVisionResult(null);
   }, [defaultSeason, item?.Id]);
+
+  const handleAiCleanMetadata = useCallback(async () => {
+    if (!item || !aiWorkerUrl || aiBusyAction) return;
+    setAiBusyAction('metadata');
+    setAiError('');
+    try {
+      const res = await fetch(`${aiWorkerUrl}/api/ai/metadata`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: item.Name,
+          fileName: item.FileName || item.RelativePath || item.Name,
+          mediaType: item.Type,
+          overview: item.Overview || ''
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      const patch = {};
+      if (data.cleanTitle) patch.Name = data.cleanTitle;
+      if (data.year) patch.ProductionYear = data.year;
+      if (Array.isArray(data.genres) && data.genres.length > 0) patch.Genres = data.genres;
+      if (data.synopsis) patch.Overview = data.synopsis;
+      onApplyAiUpdate?.(item.Id, patch, `AI cleaned metadata for "${patch.Name || item.Name}"`);
+    } catch (err) {
+      setAiError(err?.message || 'Failed to clean metadata with AI.');
+    } finally {
+      setAiBusyAction('');
+    }
+  }, [item, aiWorkerUrl, aiBusyAction, onApplyAiUpdate]);
+
+  const handleAiGenerateArt = useCallback(async () => {
+    if (!item || !aiWorkerUrl || aiBusyAction) return;
+    setAiBusyAction('artwork');
+    setAiError('');
+    try {
+      const res = await fetch(`${aiWorkerUrl}/api/ai/artwork`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: item.Name,
+          mediaType: item.Type,
+          genres: item.Genres || [],
+          synopsis: item.Overview || '',
+          variant: 'backdrop'
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!data.imageDataUrl) throw new Error('No image returned from AI artwork endpoint.');
+      const patch = { BackdropUrl: data.imageDataUrl };
+      if (!item.PosterUrl || item.PosterUrl.startsWith('data:image/svg+xml')) {
+        patch.PosterUrl = data.imageDataUrl;
+      }
+      onApplyAiUpdate?.(item.Id, patch, `Generated AI artwork for "${item.Name}"`);
+    } catch (err) {
+      setAiError(err?.message || 'Failed to generate AI artwork.');
+    } finally {
+      setAiBusyAction('');
+    }
+  }, [item, aiWorkerUrl, aiBusyAction, onApplyAiUpdate]);
+
+  const handleAiAnalyzeThumbnail = useCallback(async () => {
+    if (!item || !aiWorkerUrl || aiBusyAction) return;
+    const sourceUrl = item.BackdropUrl || item.PosterUrl;
+    if (!sourceUrl) {
+      setAiError('No thumbnail image available to analyze.');
+      return;
+    }
+    setAiBusyAction('vision');
+    setAiError('');
+    try {
+      const imageDataUrl = await prepareImageDataUrlForVision(sourceUrl);
+      const payload = imageDataUrl
+        ? { title: item.Name, imageDataUrl }
+        : { title: item.Name, imageUrl: sourceUrl };
+      const res = await fetch(`${aiWorkerUrl}/api/ai/vision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      setVisionResult(data);
+    } catch (err) {
+      setAiError(err?.message || 'Failed to analyze thumbnail with AI.');
+    } finally {
+      setAiBusyAction('');
+    }
+  }, [item, aiWorkerUrl, aiBusyAction]);
 
   const runCandidateSearch = useCallback(
     async (q, y, src) => {
@@ -692,6 +826,126 @@ export const DetailModal = memo(function DetailModal({
                   Fix Match
                 </button>
               </div>
+
+              {aiWorkerUrl && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={Boolean(aiBusyAction)}
+                    onClick={handleAiCleanMetadata}
+                    style={{
+                      backgroundColor: theme.inputBg,
+                      color: theme.textPrimary,
+                      borderColor: theme.border
+                    }}
+                    className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border disabled:opacity-50 active:scale-95 transition-all"
+                  >
+                    <Sparkles style={{ color: theme.accent }} className={`h-3.5 w-3.5 ${aiBusyAction === 'metadata' ? 'animate-spin' : ''}`} />
+                    {aiBusyAction === 'metadata' ? 'Cleaning...' : 'Clean Metadata (AI)'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={Boolean(aiBusyAction)}
+                    onClick={handleAiGenerateArt}
+                    style={{
+                      backgroundColor: theme.inputBg,
+                      color: theme.textPrimary,
+                      borderColor: theme.border
+                    }}
+                    className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border disabled:opacity-50 active:scale-95 transition-all"
+                  >
+                    <ImagePlus style={{ color: theme.accent }} className={`h-3.5 w-3.5 ${aiBusyAction === 'artwork' ? 'animate-pulse' : ''}`} />
+                    {aiBusyAction === 'artwork' ? 'Generating...' : 'Generate AI Art'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={Boolean(aiBusyAction)}
+                    onClick={handleAiAnalyzeThumbnail}
+                    style={{
+                      backgroundColor: theme.inputBg,
+                      color: theme.textPrimary,
+                      borderColor: theme.border
+                    }}
+                    className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border disabled:opacity-50 active:scale-95 transition-all"
+                  >
+                    <Eye style={{ color: theme.accent }} className={`h-3.5 w-3.5 ${aiBusyAction === 'vision' ? 'animate-pulse' : ''}`} />
+                    {aiBusyAction === 'vision' ? 'Analyzing...' : 'Analyze Thumbnail (AI)'}
+                  </button>
+                </div>
+              )}
+
+              {aiError && (
+                <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-semibold text-red-400">
+                  {aiError}
+                </div>
+              )}
+
+              {visionResult && (
+                <div
+                  style={{ backgroundColor: theme.inputBg, borderColor: theme.border }}
+                  className="mt-3 rounded-xl border p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span style={{ color: theme.accent }} className="text-xs font-extrabold flex items-center gap-1.5">
+                      <Eye className="h-3.5 w-3.5" /> AI Thumbnail Analysis
+                      {visionResult.mood ? ` • ${visionResult.mood}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setVisionResult(null)}
+                      style={{ color: theme.textMuted }}
+                      className="p-1 rounded hover:opacity-80"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  {visionResult.sceneDescription && (
+                    <p style={{ color: theme.textSecondary }} className="text-xs leading-relaxed">
+                      {visionResult.sceneDescription}
+                    </p>
+                  )}
+                  {Array.isArray(visionResult.sceneTags) && visionResult.sceneTags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {visionResult.sceneTags.map((tag) => (
+                        <span
+                          key={tag}
+                          style={{
+                            backgroundColor: theme.accentSoft,
+                            color: theme.accent,
+                            borderColor: theme.accent
+                          }}
+                          className="rounded-md border px-2 py-0.5 text-[10px] font-bold"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {visionResult.suggestedSummary && (
+                    <div className="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <p style={{ color: theme.textMuted }} className="text-[11px] italic">
+                        Suggested summary: {visionResult.suggestedSummary}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onApplyAiUpdate?.(
+                            item.Id,
+                            { Overview: visionResult.suggestedSummary },
+                            `Applied AI summary for "${item.Name}"`
+                          )
+                        }
+                        style={{ backgroundColor: theme.accent, color: theme.accentText }}
+                        className="rounded-lg px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap self-start sm:self-auto"
+                      >
+                        Use Summary
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
