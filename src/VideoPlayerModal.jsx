@@ -94,8 +94,8 @@ export default function VideoPlayerModal({
             : Promise.resolve({ baseUrl: '', isRemote: false })
         ]);
 
-        const isCellular = networkType === 'cellular';
-        const webdavIsRemote = Boolean(isCellular || webdavInfo?.isRemote);
+        const isNonWifi = networkType !== 'wifi';
+        const webdavIsRemote = Boolean(isNonWifi || webdavInfo?.isRemote);
         if (nasConfig?.mode === 'webdav' && webdavInfo?.baseUrl) {
           resolvedUrl = buildResolvedStreamUrl(activeEpisode || item, webdavInfo.baseUrl);
         }
@@ -108,7 +108,7 @@ export default function VideoPlayerModal({
 
         if (shouldUseJellyfinHls && jfInfo?.baseUrl) {
           const baseUrl = jfInfo.baseUrl;
-          const isRemote = Boolean(isCellular || jfInfo.isRemote || webdavIsRemote);
+          const isRemote = Boolean(isNonWifi || jfInfo.isRemote || webdavIsRemote);
           const effectiveQuality =
             isRemote && selectedQuality === 'original'
               ? nasConfig?.remoteQuality || '720p'

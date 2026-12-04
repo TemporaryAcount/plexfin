@@ -395,7 +395,7 @@ export const DEFAULT_JELLYFIN_API_KEY = '';
 export const QUALITY_PRESETS = {
   original: { key: 'original', label: 'Original', bitrate: 0, width: 0 },
   '1080p': { key: '1080p', label: '1080p', bitrate: 8000000, width: 1920 },
-  '720p': { key: '720p', label: '720p', bitrate: 3000000, width: 1280 },
+  '720p': { key: '720p', label: '720p', bitrate: 2500000, width: 1280 },
   '480p': { key: '480p', label: '480p', bitrate: 1500000, width: 854 }
 };
 
@@ -567,7 +567,7 @@ export const buildJellyfinPlaybackUrl = (
     EnableAutoStreamCopy: isRemote ? 'false' : 'true',
     TranscodingMaxAudioChannels: '2',
     SegmentContainer: 'ts',
-    SegmentLength: '2',
+    SegmentLength: '4',
     MinSegments: '1',
     BreakOnNonKeyFrames: 'True',
     api_key: apiKey
@@ -575,8 +575,15 @@ export const buildJellyfinPlaybackUrl = (
   if (playSessionId) {
     params.set('PlaySessionId', playSessionId);
   }
-  if (Number.isFinite(preset.bitrate) && preset.bitrate > 0) {
-    params.set('MaxStreamingBitrate', String(preset.bitrate));
+  const effectiveBitrate =
+    Number.isFinite(preset.bitrate) && preset.bitrate > 0
+      ? preset.bitrate
+      : isRemote
+      ? 2500000
+      : 0;
+  if (effectiveBitrate > 0) {
+    params.set('VideoBitrate', String(effectiveBitrate));
+    params.set('MaxStreamingBitrate', String(effectiveBitrate));
   }
   if (Number.isFinite(preset.width) && preset.width > 0) {
     params.set('MaxWidth', String(preset.width));
