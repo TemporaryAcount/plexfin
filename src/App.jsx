@@ -413,22 +413,14 @@ export default function App() {
   // ==========================================================================
   // OTA UPDATE SYSTEM (REAL MANIFEST CHECK + RELEASE NOTES POP-UP)
   // ==========================================================================
-  const DEFAULT_OTA_URL = 'https://raw.githubusercontent.com/TemporaryAcount/plexfin/main/plexfin-ota.json';
-  const [otaConfig, setOtaConfig] = useState(() => {
-    const saved = loadStoredJson('plexfin_ota_config', {
-      manifestUrl: DEFAULT_OTA_URL,
+  const OTA_MANIFEST_URL =
+    'https://raw.githubusercontent.com/TemporaryAcount/plexfin/main/plexfin-ota.json';
+  const [otaConfig, setOtaConfig] = useState(() =>
+    loadStoredJson('plexfin_ota_config', {
       channel: 'Stable',
       autoCheck: true
-    });
-    if (
-      !saved.manifestUrl ||
-      saved.manifestUrl.includes(':8096/plexfin-ota.json') ||
-      saved.manifestUrl.includes('USERNAME')
-    ) {
-      return { ...saved, manifestUrl: DEFAULT_OTA_URL };
-    }
-    return saved;
-  });
+    })
+  );
   useEffect(() => {
     try {
       localStorage.setItem('plexfin_ota_config', JSON.stringify(otaConfig));
@@ -476,22 +468,7 @@ export default function App() {
   // Check remote OTA manifest URL
   const handleCheckOtaUpdate = useCallback(
     async (silent = false) => {
-      const url = otaConfig.manifestUrl.trim();
-      if (!url) {
-        if (!silent) {
-          setOtaStatusIsError(true);
-          setOtaStatusMessage('Enter an OTA Manifest URL (e.g. a GitHub raw JSON URL) first.');
-        }
-        return;
-      }
-
-      if (url.includes('USERNAME')) {
-        if (!silent) {
-          setOtaStatusIsError(true);
-          setOtaStatusMessage('Replace USERNAME in the OTA Manifest URL with your actual GitHub username.');
-        }
-        return;
-      }
+      const url = OTA_MANIFEST_URL;
 
       if (!silent) setCheckingOta(true);
       setOtaStatusMessage('');
@@ -543,7 +520,7 @@ export default function App() {
         if (!silent) setCheckingOta(false);
       }
     },
-    [otaConfig.manifestUrl, otaConfig.channel]
+    [otaConfig.channel]
   );
 
   // Notify CapacitorUpdater that the current bundle booted cleanly + auto-check OTA manifest
@@ -551,7 +528,7 @@ export default function App() {
     if (Capacitor.isNativePlatform()) {
       CapacitorUpdater.notifyAppReady().catch(() => {});
     }
-    if (otaConfig.autoCheck && otaConfig.manifestUrl.trim()) {
+    if (otaConfig.autoCheck) {
       handleCheckOtaUpdate(true);
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2377,55 +2354,21 @@ export default function App() {
 
                 <div
                   style={{ backgroundColor: theme.inputBg, borderColor: theme.border }}
-                  className="space-y-3 rounded-xl p-4 border text-xs"
+                  className="rounded-xl p-4 border text-xs"
                 >
-                  <div>
-                    <label
-                      style={{ color: theme.textSecondary }}
-                      className="block font-bold uppercase tracking-wider mb-1.5"
-                    >
-                      OTA Update Manifest URL (GitHub Raw JSON)
-                    </label>
+                  <label className="flex items-center gap-2 font-bold cursor-pointer">
                     <input
-                      type="text"
-                      value={otaConfig.manifestUrl}
+                      type="checkbox"
+                      checked={otaConfig.autoCheck}
                       onChange={(e) =>
-                        setOtaConfig((c) => ({ ...c, manifestUrl: e.target.value }))
+                        setOtaConfig((c) => ({ ...c, autoCheck: e.target.checked }))
                       }
-                      placeholder="https://raw.githubusercontent.com/TemporaryAcount/plexfin/main/plexfin-ota.json"
-                      style={{
-                        backgroundColor: theme.surface,
-                        color: theme.textPrimary,
-                        borderColor: theme.border
-                      }}
-                      className="w-full rounded-xl px-3.5 py-2.5 text-xs font-mono border focus:outline-none"
+                      className="h-4 w-4 rounded"
                     />
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <label className="flex items-center gap-2 font-bold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={otaConfig.autoCheck}
-                        onChange={(e) =>
-                          setOtaConfig((c) => ({ ...c, autoCheck: e.target.checked }))
-                        }
-                        className="h-4 w-4 rounded"
-                      />
-                      <span style={{ color: theme.textPrimary }}>
-                        Auto-check for updates when app opens
-                      </span>
-                    </label>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowManifestBuilder(!showManifestBuilder)}
-                      style={{ color: theme.accent }}
-                      className="font-extrabold hover:underline"
-                    >
-                      {showManifestBuilder ? 'Hide Manifest Generator' : 'Generate plexfin-ota.json'}
-                    </button>
-                  </div>
+                    <span style={{ color: theme.textPrimary }}>
+                      Auto-check for updates when app opens
+                    </span>
+                  </label>
                 </div>
 
                 {/* Manifest Builder so you can publish updates from your PC */}
