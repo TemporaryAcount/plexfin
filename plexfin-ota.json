@@ -1,5 +1,5 @@
 {
-  "version": "1.2.6",
+  "version": "1.2.7",
   "channel": "Stable",
   "mandatory": false,
   "bundleUrl": "https://github.com/TemporaryAcount/plexfin/raw/refs/heads/main/plexfin-bundle.zip",

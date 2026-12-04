@@ -1,6 +1,8 @@
 package com.rashidi.plexfin;
 
 import android.graphics.Color;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
@@ -22,6 +24,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SmbPlugin.class);
         registerPlugin(NativePlayerPlugin.class);
         super.onCreate(savedInstanceState);
+        int bgColor = Color.parseColor("#070B14");
+        getWindow().setBackgroundDrawable(new ColorDrawable(bgColor));
+        getWindow().getDecorView().setBackgroundColor(bgColor);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
