@@ -62,7 +62,7 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.3.0';
+const CURRENT_APP_VERSION = '1.3.1';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
@@ -413,7 +413,7 @@ export default function App() {
   // ==========================================================================
   // OTA UPDATE SYSTEM (REAL MANIFEST CHECK + RELEASE NOTES POP-UP)
   // ==========================================================================
-  const OTA_MANIFEST_URL = 'https://plexfin.pages.dev/plexfin-ota.json';
+  const OTA_MANIFEST_URL = 'https://plexfin.rashidirogers.workers.dev/plexfin-ota.json';
   const [otaConfig, setOtaConfig] = useState(() => {
     const saved = loadStoredJson('plexfin_ota_config', null);
     if (!saved || typeof saved !== 'object') {
@@ -446,7 +446,7 @@ export default function App() {
   const [manifestDraft, setManifestDraft] = useState({
     version: '1.3.0',
     channel: 'Stable',
-    bundleUrl: 'https://plexfin.pages.dev/plexfin-bundle.zip',
+    bundleUrl: 'https://plexfin.rashidirogers.workers.dev/plexfin-bundle.zip',
     notes: '• Added new features and bug fixes',
     mandatory: false
   });
