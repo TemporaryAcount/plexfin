@@ -37,6 +37,8 @@ import {
   fetchWebDavLibraryItems,
   fetchJellyfinLibraryItems,
   normalizeServerUrl,
+  resolveActiveBaseUrlWithInfo,
+  resolveActiveJellyfinUrl,
   syncJellyfinWatched
 } from './nasClient';
 import {
@@ -63,7 +65,7 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.3.9';
+const CURRENT_APP_VERSION = '1.3.10';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
@@ -527,6 +529,16 @@ export default function App() {
     },
     [otaConfig.channel]
   );
+
+  // Pre-warm active WebDAV & Jellyfin endpoints in background so Play starts with 0ms probe delay
+  useEffect(() => {
+    if (nasConfig.mode === 'webdav' && nasConfig.remoteUrl) {
+      resolveActiveBaseUrlWithInfo(nasConfig).catch(() => {});
+    }
+    if ((nasConfig.jellyfinLocalUrl || nasConfig.jellyfinRemoteUrl) && nasConfig.jellyfinApiKey) {
+      resolveActiveJellyfinUrl(nasConfig).catch(() => {});
+    }
+  }, [nasConfig.mode, nasConfig.url, nasConfig.remoteUrl, nasConfig.jellyfinLocalUrl, nasConfig.jellyfinRemoteUrl, nasConfig.jellyfinApiKey, selectedItem?.Id]);
 
   // Configure edge-to-edge StatusBar, notify CapacitorUpdater on boot + auto-check OTA manifest
   useEffect(() => {

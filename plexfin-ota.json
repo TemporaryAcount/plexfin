@@ -1,8 +1,8 @@
 {
-  "version": "1.3.9",
+  "version": "1.3.10",
   "channel": "Stable",
   "mandatory": false,
   "bundleUrl": "https://plexfin.rashidirogers.workers.dev/plexfin-bundle.zip",
   "notes": "• Safe setup defaults & localStorage-only secrets\n• Full-screen details page & Android hardware back navigation\n• Widescreen 16:9 hero banners & episode thumbnails/summaries\n• Jellyfin /Shows & /Items hierarchy, parallel 1.5s LAN/Meshnet probe & auto-HLS\n• In-app OTA bundle updates with live download progress",
-  "checksum": "8db8337fdbcb88cfc3b8d45e8767358e23de0759d58529219726439c60360da4"
+  "checksum": "93ddcb291efb4742004d0c760d2585152b82e5d09320dadad0f2d31508fe7b69"
 }

@@ -453,39 +453,30 @@ export const lookupJellyfinItemId = async (jellyfinBaseUrl, apiKey, itemOrEp) =>
     cleanMediaTitle(cleanFileName)
   ].filter(Boolean);
 
-  for (const term of searchTerms) {
-    const url = `${cleanBase}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&SearchTerm=${encodeURIComponent(term)}&Fields=Path&Limit=20&api_key=${encodeURIComponent(apiKey)}`;
-    try {
-      const res = await fetchWithTimeout(
-        url,
-        {
-          headers: {
-            'X-Emby-Token': apiKey
-          }
-        },
-        6000
-      );
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => '');
-        console.error('[Jellyfin] Item lookup HTTP error:', res.status, url, errBody);
-        continue;
+  const results = await Promise.all(
+    searchTerms.map(async (term) => {
+      const url = `${cleanBase}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&SearchTerm=${encodeURIComponent(term)}&Fields=Path&Limit=20&api_key=${encodeURIComponent(apiKey)}`;
+      try {
+        const res = await fetchWithTimeout(
+          url,
+          { headers: { 'X-Emby-Token': apiKey } },
+          2500
+        );
+        if (!res || !res.ok) return '';
+        const data = await res.json();
+        const items = data?.Items || [];
+        if (items.length === 0) return '';
+        const exactMatch =
+          items.find((jf) => jf.Path && normalizeFilename(jf.Path) === targetFileNorm) ||
+          items.find((jf) => jf.Path && normalizeFilename(jf.Path).includes(targetFileNorm)) ||
+          items[0];
+        return exactMatch?.Id || '';
+      } catch {
+        return '';
       }
-      const data = await res.json();
-      const items = data?.Items || [];
-      if (items.length === 0) continue;
-
-      const exactMatch =
-        items.find((jf) => jf.Path && normalizeFilename(jf.Path) === targetFileNorm) ||
-        items.find((jf) => jf.Path && normalizeFilename(jf.Path).includes(targetFileNorm)) ||
-        items[0];
-      if (exactMatch?.Id) {
-        return exactMatch.Id;
-      }
-    } catch (err) {
-      console.error('[Jellyfin] Item lookup network error:', url, err);
-    }
-  }
-  return '';
+    })
+  );
+  return results.find(Boolean) || '';
 };
 
 export const fetchJellyfinPlaybackInfo = async (jellyfinBaseUrl, jellyfinItemId, apiKey) => {
@@ -560,7 +551,7 @@ export const buildJellyfinPlaybackUrl = (
     EnableAutoStreamCopy: 'true',
     TranscodingMaxAudioChannels: '2',
     SegmentContainer: 'ts',
-    SegmentLength: '3',
+    SegmentLength: '2',
     MinSegments: '1',
     BreakOnNonKeyFrames: 'True',
     api_key: apiKey

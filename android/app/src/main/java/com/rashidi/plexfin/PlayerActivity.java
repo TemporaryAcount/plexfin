@@ -44,17 +44,23 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.ConnectionPool;
+import okhttp3.Dns;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 
@@ -246,10 +252,24 @@ public class PlayerActivity extends AppCompatActivity {
         }
         btnNextEpisode.setVisibility(hasNext ? View.VISIBLE : View.GONE);
 
-        // Configure OkHttpClient with ConnectionPool & retryOnConnectionFailure for Meshnet/Wi-Fi resilience
+        // IPv4-first DNS prevents mobile IPv6 stalls when connecting to Meshnet/LAN IPv4 servers
+        Dns ipv4FirstDns = hostname -> {
+            List<InetAddress> addresses = Arrays.asList(Dns.SYSTEM.lookup(hostname));
+            List<InetAddress> sorted = new ArrayList<>(addresses.size());
+            for (InetAddress addr : addresses) {
+                if (addr instanceof Inet4Address) sorted.add(addr);
+            }
+            for (InetAddress addr : addresses) {
+                if (!(addr instanceof Inet4Address)) sorted.add(addr);
+            }
+            return sorted;
+        };
+
+        // Configure OkHttpClient with fast connect timeout, ConnectionPool & retryOnConnectionFailure
         OkHttpClient.Builder okBuilder = new OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .dns(ipv4FirstDns)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .connectionPool(new ConnectionPool(5, 5, TimeUnit.MINUTES))
             .followRedirects(true)
@@ -293,7 +313,14 @@ public class PlayerActivity extends AppCompatActivity {
             mediaItemBuilder.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8);
         }
         MediaItem mediaItem = mediaItemBuilder.build();
-        player.setMediaItem(mediaItem);
+        if (streamUrl.contains(".m3u8")) {
+            HlsMediaSource hlsSource = new HlsMediaSource.Factory(dataSourceFactory)
+                .setAllowChunklessPreparation(true)
+                .createMediaSource(mediaItem);
+            player.setMediaSource(hlsSource);
+        } else {
+            player.setMediaItem(mediaItem);
+        }
         if (resumePositionMs > 5000L) {
             player.seekTo(resumePositionMs);
         }
