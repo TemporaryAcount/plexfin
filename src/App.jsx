@@ -62,7 +62,7 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.2.5';
+const CURRENT_APP_VERSION = '1.2.6';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
@@ -447,7 +447,7 @@ export default function App() {
   const [manifestDraft, setManifestDraft] = useState({
     version: '1.3.0',
     channel: 'Stable',
-    bundleUrl: 'https://raw.githubusercontent.com/TemporaryAcount/plexfin/main/plexfin-bundle.zip',
+    bundleUrl: 'https://github.com/TemporaryAcount/plexfin/raw/refs/heads/main/plexfin-bundle.zip',
     notes: '• Added new features and bug fixes',
     mandatory: false
   });
@@ -572,7 +572,8 @@ export default function App() {
       setOtaDownloadStatus('Applying update...');
       await CapacitorUpdater.set(downloadedBundle);
     } catch (err) {
-      setOtaDownloadError(err?.message || 'Failed to download or apply update.');
+      const detail = err?.message || (typeof err === 'string' ? err : JSON.stringify(err));
+      setOtaDownloadError(`Failed to download from: ${bundleUrl}\n${detail}`);
       setOtaDownloadStatus('');
       setOtaUpdating(false);
     } finally {
@@ -1088,9 +1089,9 @@ export default function App() {
               className="mt-4 rounded-xl border p-3.5 space-y-2"
             >
               {otaDownloadError ? (
-                <div className="flex items-start gap-2 text-xs text-red-400 font-medium">
+                <div className="flex items-start gap-2 text-xs text-red-400 font-medium min-w-0">
                   <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                  <span>{otaDownloadError}</span>
+                  <span className="break-all whitespace-pre-wrap min-w-0">{otaDownloadError}</span>
                 </div>
               ) : (
                 <>
