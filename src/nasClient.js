@@ -75,21 +75,34 @@ export const buildBasicAuthHeader = (username = '', password = '') => {
   return `Basic ${encoded}`;
 };
 
+const ACTIVE_BASE_CACHE_TTL_MS = 30000;
+let cachedWebDavResolution = { key: '', value: null, expiresAt: 0 };
+let cachedJellyfinResolution = { key: '', value: null, expiresAt: 0 };
+
 export const resolveActiveBaseUrlWithInfo = async (cfg) => {
   const localBase = normalizeServerUrl(cfg?.url);
   const remoteBase = normalizeServerUrl(cfg?.remoteUrl);
   if (!remoteBase || remoteBase === localBase) return { baseUrl: localBase, isRemote: false };
   if (!localBase) return { baseUrl: remoteBase, isRemote: true };
 
+  const cacheKey = `${localBase}|${remoteBase}`;
+  if (
+    cachedWebDavResolution.key === cacheKey &&
+    cachedWebDavResolution.value &&
+    Date.now() < cachedWebDavResolution.expiresAt
+  ) {
+    return cachedWebDavResolution.value;
+  }
+
   const authHeader = buildBasicAuthHeader(cfg?.username, cfg?.password);
   const headers = authHeader ? { Authorization: authHeader } : {};
 
-  // Probe Local LAN (1.5s AbortController timeout) and Remote/Meshnet in parallel
+  // Probe Local LAN (1s AbortController timeout) and Remote/Meshnet in parallel
   const probeLocal = async () => {
     const res = await webdavRequest(`${localBase}/`, {
       method: 'HEAD',
       headers,
-      timeoutMs: 1500
+      timeoutMs: 1000
     });
     return res && res.status > 0 ? localBase : '';
   };
@@ -97,7 +110,7 @@ export const resolveActiveBaseUrlWithInfo = async (cfg) => {
     const res = await webdavRequest(`${remoteBase}/`, {
       method: 'HEAD',
       headers,
-      timeoutMs: 4000
+      timeoutMs: 2500
     });
     return res && res.status > 0 ? remoteBase : '';
   };
@@ -106,11 +119,16 @@ export const resolveActiveBaseUrlWithInfo = async (cfg) => {
   const remotePromise = probeRemote().catch(() => '');
 
   const localResult = await localPromise;
-  if (localResult) {
-    return { baseUrl: localResult, isRemote: false };
-  }
-  const remoteResult = await remotePromise;
-  return { baseUrl: remoteResult || remoteBase, isRemote: true };
+  const resolved = localResult
+    ? { baseUrl: localResult, isRemote: false }
+    : { baseUrl: (await remotePromise) || remoteBase, isRemote: true };
+
+  cachedWebDavResolution = {
+    key: cacheKey,
+    value: resolved,
+    expiresAt: Date.now() + ACTIVE_BASE_CACHE_TTL_MS
+  };
+  return resolved;
 };
 
 export const resolveActiveBaseUrl = async (cfg) => {
@@ -378,13 +396,22 @@ export const resolveActiveJellyfinUrl = async (cfg) => {
   if (!remoteBase || remoteBase === localBase) return { baseUrl: localBase, isRemote: false };
   if (!localBase) return { baseUrl: remoteBase, isRemote: true };
 
-  // Probe Local LAN (1.5s AbortController timeout) and Remote/Meshnet in parallel
+  const cacheKey = `${localBase}|${remoteBase}`;
+  if (
+    cachedJellyfinResolution.key === cacheKey &&
+    cachedJellyfinResolution.value &&
+    Date.now() < cachedJellyfinResolution.expiresAt
+  ) {
+    return cachedJellyfinResolution.value;
+  }
+
+  // Probe Local LAN (1s AbortController timeout) and Remote/Meshnet in parallel
   const probeLocal = async () => {
-    const res = await fetchWithTimeout(`${localBase}/System/Info/Public`, { method: 'GET' }, 1500);
+    const res = await fetchWithTimeout(`${localBase}/System/Info/Public`, { method: 'GET' }, 1000);
     return res && (res.ok || res.status === 401) ? localBase : '';
   };
   const probeRemote = async () => {
-    const res = await fetchWithTimeout(`${remoteBase}/System/Info/Public`, { method: 'GET' }, 4000);
+    const res = await fetchWithTimeout(`${remoteBase}/System/Info/Public`, { method: 'GET' }, 2500);
     return res && (res.ok || res.status === 401) ? remoteBase : '';
   };
 
@@ -392,11 +419,16 @@ export const resolveActiveJellyfinUrl = async (cfg) => {
   const remotePromise = probeRemote().catch(() => '');
 
   const localResult = await localPromise;
-  if (localResult) {
-    return { baseUrl: localResult, isRemote: false };
-  }
-  const remoteResult = await remotePromise;
-  return { baseUrl: remoteResult || remoteBase, isRemote: true };
+  const resolved = localResult
+    ? { baseUrl: localResult, isRemote: false }
+    : { baseUrl: (await remotePromise) || remoteBase, isRemote: true };
+
+  cachedJellyfinResolution = {
+    key: cacheKey,
+    value: resolved,
+    expiresAt: Date.now() + ACTIVE_BASE_CACHE_TTL_MS
+  };
+  return resolved;
 };
 
 export const lookupJellyfinItemId = async (jellyfinBaseUrl, apiKey, itemOrEp) => {

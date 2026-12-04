@@ -15,7 +15,6 @@ import {
   buildJellyfinPlaybackUrl,
   buildResolvedStreamUrl,
   DEFAULT_JELLYFIN_API_KEY,
-  fetchJellyfinPlaybackInfo,
   lookupJellyfinItemId,
   QUALITY_PRESETS,
   resolveActiveBaseUrlWithInfo,
@@ -84,14 +83,19 @@ export default function VideoPlayerModal({
           effectiveJfApiKey && (nasConfig?.jellyfinLocalUrl || nasConfig?.jellyfinRemoteUrl)
         );
 
-        // Probe WebDAV Local vs. Meshnet in parallel (1.5s LAN timeout)
-        let webdavIsRemote = false;
-        if (nasConfig?.mode === 'webdav') {
-          const { baseUrl: activeWebDavBase, isRemote } = await resolveActiveBaseUrlWithInfo(nasConfig);
-          webdavIsRemote = isRemote;
-          if (activeWebDavBase) {
-            resolvedUrl = buildResolvedStreamUrl(activeEpisode || item, activeWebDavBase);
-          }
+        // Probe WebDAV and Jellyfin endpoints in parallel (cached 30s) to avoid sequential LAN timeouts
+        const [webdavInfo, jfInfo] = await Promise.all([
+          nasConfig?.mode === 'webdav'
+            ? resolveActiveBaseUrlWithInfo(nasConfig)
+            : Promise.resolve({ baseUrl: '', isRemote: false }),
+          hasJellyfinConfigured
+            ? resolveActiveJellyfinUrl(nasConfig)
+            : Promise.resolve({ baseUrl: '', isRemote: false })
+        ]);
+
+        const webdavIsRemote = Boolean(webdavInfo?.isRemote);
+        if (nasConfig?.mode === 'webdav' && webdavInfo?.baseUrl) {
+          resolvedUrl = buildResolvedStreamUrl(activeEpisode || item, webdavInfo.baseUrl);
         }
 
         // Keep WebDAV Direct Play on local home Wi-Fi when quality is 'original';
@@ -100,47 +104,49 @@ export default function VideoPlayerModal({
           hasJellyfinConfigured &&
           (nasConfig?.mode !== 'webdav' || webdavIsRemote || selectedQuality !== 'original');
 
-        if (shouldUseJellyfinHls) {
-          const { baseUrl, isRemote } = await resolveActiveJellyfinUrl(nasConfig);
-          if (baseUrl) {
-            const effectiveQuality =
-              (isRemote || webdavIsRemote) && selectedQuality === 'original'
-                ? nasConfig?.remoteQuality || '720p'
-                : selectedQuality;
-            let jfId = await getJellyfinItemIdFromDb(activeId);
-            if (!jfId) {
-              jfId = await lookupJellyfinItemId(
-                baseUrl,
-                effectiveJfApiKey,
-                activeEpisode || item
-              );
-              if (jfId) {
-                await saveJellyfinItemIdToDb(activeId, jfId);
-              }
-            }
+        if (shouldUseJellyfinHls && jfInfo?.baseUrl) {
+          const baseUrl = jfInfo.baseUrl;
+          const isRemote = Boolean(jfInfo.isRemote || webdavIsRemote);
+          const effectiveQuality =
+            isRemote && selectedQuality === 'original'
+              ? nasConfig?.remoteQuality || '720p'
+              : selectedQuality;
+
+          const targetObj = activeEpisode || item;
+          const alreadyJellyfinId =
+            (targetObj?.PlayMethod === 'Jellyfin Direct' ||
+              targetObj?.PlayMethod === 'Direct Play') &&
+            /^[a-f0-9]{32}$/i.test(activeId)
+              ? activeId
+              : '';
+
+          let jfId = alreadyJellyfinId || (await getJellyfinItemIdFromDb(activeId));
+          if (!jfId) {
+            jfId = await lookupJellyfinItemId(baseUrl, effectiveJfApiKey, targetObj);
             if (jfId) {
-              const playbackInfo = await fetchJellyfinPlaybackInfo(
-                baseUrl,
-                jfId,
-                effectiveJfApiKey
-              );
-              const jfStreamUrl = buildJellyfinPlaybackUrl(
-                baseUrl,
-                jfId,
-                effectiveJfApiKey,
-                effectiveQuality,
-                isRemote || webdavIsRemote,
-                playbackInfo
-              );
-              if (jfStreamUrl) {
-                resolvedUrl = jfStreamUrl;
-                activeAuthHeader = '';
-                const qLabel = QUALITY_PRESETS[effectiveQuality]?.label || 'Original';
-                effectiveSubtitle =
-                  !(isRemote || webdavIsRemote) && effectiveQuality === 'original'
-                    ? 'Jellyfin Direct'
-                    : `Jellyfin HLS • ${qLabel}`;
+              await saveJellyfinItemIdToDb(activeId, jfId);
+            }
+          }
+          if (jfId) {
+            const jfStreamUrl = buildJellyfinPlaybackUrl(
+              baseUrl,
+              jfId,
+              effectiveJfApiKey,
+              effectiveQuality,
+              isRemote,
+              {
+                mediaSourceId: jfId,
+                playSessionId: `plexfin-${Date.now()}`
               }
+            );
+            if (jfStreamUrl) {
+              resolvedUrl = jfStreamUrl;
+              activeAuthHeader = '';
+              const qLabel = QUALITY_PRESETS[effectiveQuality]?.label || 'Original';
+              effectiveSubtitle =
+                !isRemote && effectiveQuality === 'original'
+                  ? 'Jellyfin Direct'
+                  : `Jellyfin HLS • ${qLabel}`;
             }
           }
         }

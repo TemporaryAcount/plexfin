@@ -273,7 +273,7 @@ public class PlayerActivity extends AppCompatActivity {
             .setConstantBitrateSeekingEnabled(true);
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15000, 50000, 2500, 5000)
+            .setBufferDurationsMs(15000, 50000, 1000, 2000)
             .build();
 
         DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this)
