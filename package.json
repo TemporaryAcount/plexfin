@@ -1,12 +1,12 @@
 {
   "name": "plexfin",
   "private": true,
-  "version": "1.2.7",
+  "version": "1.2.8",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "node scripts/bump-version.js && vite build && npm run bundle && npm run backup",
-    "bundle": "powershell -NoProfile -Command \"Compress-Archive -Path dist/* -DestinationPath plexfin-bundle.zip -Force\"",
+    "bundle": "node scripts/bundle-zip.js",
     "backup": "node scripts/backup.js",
     "lint": "oxlint",
     "preview": "vite preview"
