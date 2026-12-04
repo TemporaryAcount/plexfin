@@ -62,7 +62,7 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.2.3';
+const CURRENT_APP_VERSION = '1.2.4';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
