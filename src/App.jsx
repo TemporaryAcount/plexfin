@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { Network } from '@capacitor/network';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import {
@@ -31,12 +32,14 @@ import {
   ArrowUpCircle
 } from 'lucide-react';
 import {
+  clearEndpointResolutionCache,
   connectToNas,
   DEFAULT_JELLYFIN_API_KEY,
   fetchSmbLibraryItems,
   fetchWebDavLibraryItems,
   fetchJellyfinLibraryItems,
   normalizeServerUrl,
+  QUALITY_PRESETS,
   resolveActiveBaseUrlWithInfo,
   resolveActiveJellyfinUrl,
   syncJellyfinWatched
@@ -65,7 +68,7 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.3.11';
+const CURRENT_APP_VERSION = '1.3.12';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
@@ -281,7 +284,7 @@ const DEFAULT_NAS_CONFIG = {
   showsFolder: 'arr-stack-data/Data/Media/tv',
   tmdbApiKey: DEFAULT_TMDB_KEY,
   jellyfinLocalUrl: 'http://192.168.68.71:8096',
-  jellyfinRemoteUrl: '',
+  jellyfinRemoteUrl: 'http://100.79.147.207:8096',
   jellyfinApiKey: DEFAULT_JELLYFIN_API_KEY,
   remoteQuality: '720p',
   rememberLogin: true,
@@ -320,6 +323,11 @@ export default function App() {
   const [playingItem, setPlayingItem] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [networkType, setNetworkType] = useState(() => {
+    const conn = typeof navigator !== 'undefined' ? navigator.connection : null;
+    if (conn?.type === 'cellular') return 'cellular';
+    return 'wifi';
+  });
 
   // Active Theme State (Persisted)
   const [themeId, setThemeId] = useState(() => loadStoredJson('plexfin_theme', 'plexAmber'));
@@ -530,15 +538,53 @@ export default function App() {
     [otaConfig.channel]
   );
 
+  // Track Wi-Fi vs. Cellular network status via @capacitor/network
+  useEffect(() => {
+    let listenerHandle = null;
+    const updateFromStatus = (status) => {
+      if (!status) return;
+      const next =
+        status.connectionType === 'cellular'
+          ? 'cellular'
+          : status.connectionType === 'wifi'
+          ? 'wifi'
+          : status.connected
+          ? 'wifi'
+          : 'none';
+      setNetworkType((prev) => {
+        if (prev !== next) clearEndpointResolutionCache();
+        return next;
+      });
+    };
+
+    (async () => {
+      try {
+        const status = await Network.getStatus();
+        updateFromStatus(status);
+        listenerHandle = await Network.addListener('networkStatusChange', updateFromStatus);
+      } catch {
+        // Fallback for desktop browser
+      }
+    })();
+
+    return () => {
+      if (listenerHandle?.remove) {
+        try {
+          listenerHandle.remove();
+        } catch {}
+      }
+    };
+  }, []);
+
   // Pre-warm active WebDAV & Jellyfin endpoints in background so Play starts with 0ms probe delay
   useEffect(() => {
     if (nasConfig.mode === 'webdav' && nasConfig.remoteUrl) {
-      resolveActiveBaseUrlWithInfo(nasConfig).catch(() => {});
+      resolveActiveBaseUrlWithInfo(nasConfig, networkType).catch(() => {});
     }
     if ((nasConfig.jellyfinLocalUrl || nasConfig.jellyfinRemoteUrl) && nasConfig.jellyfinApiKey) {
-      resolveActiveJellyfinUrl(nasConfig).catch(() => {});
+      resolveActiveJellyfinUrl(nasConfig, networkType).catch(() => {});
     }
-  }, [nasConfig.mode, nasConfig.url, nasConfig.remoteUrl, nasConfig.jellyfinLocalUrl, nasConfig.jellyfinRemoteUrl, nasConfig.jellyfinApiKey, selectedItem?.Id]);
+  }, [nasConfig.mode, nasConfig.url, nasConfig.remoteUrl, nasConfig.jellyfinLocalUrl, nasConfig.jellyfinRemoteUrl, nasConfig.jellyfinApiKey, networkType, selectedItem?.Id]);
 
   // Configure edge-to-edge StatusBar, notify CapacitorUpdater on boot + auto-check OTA manifest
   useEffect(() => {
@@ -1203,9 +1249,22 @@ export default function App() {
             </span>
             <p
               style={{ color: theme.textMuted }}
-              className="text-[10px] uppercase tracking-widest leading-none font-bold"
+              className="text-[10px] uppercase tracking-widest leading-none font-bold flex items-center gap-1.5"
             >
-              v{CURRENT_APP_VERSION} • {items.length} Titles
+              <span>v{CURRENT_APP_VERSION} • {items.length} Titles</span>
+              <span
+                style={{
+                  backgroundColor: networkType === 'cellular' ? 'rgba(245, 158, 11, 0.16)' : theme.accentSoft,
+                  color: networkType === 'cellular' ? '#fbbf24' : theme.accent
+                }}
+                className="rounded px-1.5 py-0.5 text-[9px] font-extrabold tracking-normal normal-case"
+              >
+                {networkType === 'cellular'
+                  ? `Mobile Data • ${QUALITY_PRESETS[nasConfig.remoteQuality || '720p']?.label || '720p'}`
+                  : networkType === 'none'
+                  ? 'Offline'
+                  : 'Wi-Fi • Direct'}
+              </span>
             </p>
           </div>
         </div>
@@ -2549,6 +2608,7 @@ export default function App() {
       <VideoPlayerModal
         item={playingItem}
         nasConfig={nasConfig}
+        networkType={networkType}
         theme={theme}
         playbackPrefs={playbackPrefs}
         onSaveProgress={(episodeOrItemId, parentId, pct, sec) => {

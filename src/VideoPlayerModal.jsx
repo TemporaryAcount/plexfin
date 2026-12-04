@@ -25,6 +25,7 @@ import { getJellyfinItemIdFromDb, saveJellyfinItemIdToDb } from './dbCache';
 export default function VideoPlayerModal({
   item,
   nasConfig,
+  networkType = 'wifi',
   theme,
   playbackPrefs,
   onSaveProgress,
@@ -83,30 +84,31 @@ export default function VideoPlayerModal({
           effectiveJfApiKey && (nasConfig?.jellyfinLocalUrl || nasConfig?.jellyfinRemoteUrl)
         );
 
-        // Probe WebDAV and Jellyfin endpoints in parallel (cached 30s) to avoid sequential LAN timeouts
+        // Probe WebDAV and Jellyfin endpoints in parallel (skipping LAN probe immediately on cellular)
         const [webdavInfo, jfInfo] = await Promise.all([
           nasConfig?.mode === 'webdav'
-            ? resolveActiveBaseUrlWithInfo(nasConfig)
+            ? resolveActiveBaseUrlWithInfo(nasConfig, networkType)
             : Promise.resolve({ baseUrl: '', isRemote: false }),
           hasJellyfinConfigured
-            ? resolveActiveJellyfinUrl(nasConfig)
+            ? resolveActiveJellyfinUrl(nasConfig, networkType)
             : Promise.resolve({ baseUrl: '', isRemote: false })
         ]);
 
-        const webdavIsRemote = Boolean(webdavInfo?.isRemote);
+        const isCellular = networkType === 'cellular';
+        const webdavIsRemote = Boolean(isCellular || webdavInfo?.isRemote);
         if (nasConfig?.mode === 'webdav' && webdavInfo?.baseUrl) {
           resolvedUrl = buildResolvedStreamUrl(activeEpisode || item, webdavInfo.baseUrl);
         }
 
         // Keep WebDAV Direct Play on local home Wi-Fi when quality is 'original';
-        // automatically prefer Jellyfin HLS transcoding (720p) on Remote/Meshnet (mobile data) or explicit quality selection.
+        // automatically prefer Jellyfin HLS transcoding (720p) on Cellular / Meshnet or explicit quality selection.
         const shouldUseJellyfinHls =
           hasJellyfinConfigured &&
           (nasConfig?.mode !== 'webdav' || webdavIsRemote || selectedQuality !== 'original');
 
         if (shouldUseJellyfinHls && jfInfo?.baseUrl) {
           const baseUrl = jfInfo.baseUrl;
-          const isRemote = Boolean(jfInfo.isRemote || webdavIsRemote);
+          const isRemote = Boolean(isCellular || jfInfo.isRemote || webdavIsRemote);
           const effectiveQuality =
             isRemote && selectedQuality === 'original'
               ? nasConfig?.remoteQuality || '720p'

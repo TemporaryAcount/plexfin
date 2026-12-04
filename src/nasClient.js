@@ -79,13 +79,23 @@ const ACTIVE_BASE_CACHE_TTL_MS = 30000;
 let cachedWebDavResolution = { key: '', value: null, expiresAt: 0 };
 let cachedJellyfinResolution = { key: '', value: null, expiresAt: 0 };
 
-export const resolveActiveBaseUrlWithInfo = async (cfg) => {
+export const clearEndpointResolutionCache = () => {
+  cachedWebDavResolution = { key: '', value: null, expiresAt: 0 };
+  cachedJellyfinResolution = { key: '', value: null, expiresAt: 0 };
+};
+
+export const resolveActiveBaseUrlWithInfo = async (cfg, networkType = '') => {
   const localBase = normalizeServerUrl(cfg?.url);
   const remoteBase = normalizeServerUrl(cfg?.remoteUrl);
+  const isCellular = networkType === 'cellular';
+  if (isCellular) {
+    if (remoteBase) return { baseUrl: remoteBase, isRemote: true };
+    return { baseUrl: localBase, isRemote: true };
+  }
   if (!remoteBase || remoteBase === localBase) return { baseUrl: localBase, isRemote: false };
   if (!localBase) return { baseUrl: remoteBase, isRemote: true };
 
-  const cacheKey = `${localBase}|${remoteBase}`;
+  const cacheKey = `${localBase}|${remoteBase}|${networkType}`;
   if (
     cachedWebDavResolution.key === cacheKey &&
     cachedWebDavResolution.value &&
@@ -385,18 +395,23 @@ export const DEFAULT_JELLYFIN_API_KEY = '';
 export const QUALITY_PRESETS = {
   original: { key: 'original', label: 'Original', bitrate: 0, width: 0 },
   '1080p': { key: '1080p', label: '1080p', bitrate: 8000000, width: 1920 },
-  '720p': { key: '720p', label: '720p', bitrate: 4000000, width: 1280 },
+  '720p': { key: '720p', label: '720p', bitrate: 3000000, width: 1280 },
   '480p': { key: '480p', label: '480p', bitrate: 1500000, width: 854 }
 };
 
-export const resolveActiveJellyfinUrl = async (cfg) => {
+export const resolveActiveJellyfinUrl = async (cfg, networkType = '') => {
   const localBase = normalizeServerUrl(cfg?.jellyfinLocalUrl || '');
   const remoteBase = normalizeServerUrl(cfg?.jellyfinRemoteUrl || '');
+  const isCellular = networkType === 'cellular';
+  if (isCellular) {
+    if (remoteBase) return { baseUrl: remoteBase, isRemote: true };
+    return { baseUrl: localBase, isRemote: Boolean(localBase) };
+  }
   if (!localBase && !remoteBase) return { baseUrl: '', isRemote: false };
   if (!remoteBase || remoteBase === localBase) return { baseUrl: localBase, isRemote: false };
   if (!localBase) return { baseUrl: remoteBase, isRemote: true };
 
-  const cacheKey = `${localBase}|${remoteBase}`;
+  const cacheKey = `${localBase}|${remoteBase}|${networkType}`;
   if (
     cachedJellyfinResolution.key === cacheKey &&
     cachedJellyfinResolution.value &&
@@ -540,15 +555,16 @@ export const buildJellyfinPlaybackUrl = (
     return `${cleanBase}/Videos/${encodeURIComponent(jellyfinItemId)}/stream?${params.toString()}`;
   }
 
-  // Adaptive HLS transcode (or instant remux/stream-copy when compatible) on Meshnet or lower bitrate
+  // Adaptive HLS transcode on cellular/Meshnet (AllowVideoStreamCopy=false so heavy 1080p/4K files transcode cleanly)
+  // or stream-copy on Wi-Fi when bitrate is lowered
   const params = new URLSearchParams({
     MediaSourceId: mediaSourceId,
     DeviceId: 'plexfin-android',
-    VideoCodec: 'h264,hevc',
+    VideoCodec: isRemote ? 'h264' : 'h264,hevc',
     AudioCodec: 'aac,mp3',
-    AllowVideoStreamCopy: 'true',
+    AllowVideoStreamCopy: isRemote ? 'false' : 'true',
     AllowAudioStreamCopy: 'true',
-    EnableAutoStreamCopy: 'true',
+    EnableAutoStreamCopy: isRemote ? 'false' : 'true',
     TranscodingMaxAudioChannels: '2',
     SegmentContainer: 'ts',
     SegmentLength: '2',
