@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/bump-version.js && vite build && npm run bundle",
+    "build": "node scripts/bump-version.js && vite build && npm run bundle && npm run backup",
     "bundle": "powershell -NoProfile -Command \"Compress-Archive -Path dist/* -DestinationPath plexfin-bundle.zip -Force\"",
+    "backup": "node scripts/backup.js",
     "lint": "oxlint",
     "preview": "vite preview"
   },
