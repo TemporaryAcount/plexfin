@@ -1478,7 +1478,8 @@ export const applyJellyfinRemoteMatch = async (
   cfg,
   jellyfinItemId,
   candidate,
-  networkType = ''
+  networkType = '',
+  replaceAllImages = true
 ) => {
   if (!jellyfinItemId || !candidate) return false;
   const ctx = await getJellyfinAuthContext(cfg, networkType);
@@ -1491,8 +1492,8 @@ export const applyJellyfinRemoteMatch = async (
     SearchProviderName: candidate.searchProviderName || 'TheMovieDb'
   };
 
-  const res = await fetchWithTimeout(
-    `${ctx.activeUrl}/Items/RemoteSearch/Apply/${encodeURIComponent(jellyfinItemId)}?ReplaceAllImages=false`,
+  const applyRes = await fetchWithTimeout(
+    `${ctx.activeUrl}/Items/RemoteSearch/Apply/${encodeURIComponent(jellyfinItemId)}?ReplaceAllImages=${replaceAllImages ? 'true' : 'false'}`,
     {
       method: 'POST',
       headers: {
@@ -1503,7 +1504,70 @@ export const applyJellyfinRemoteMatch = async (
     },
     10000
   );
-  return res.ok;
+
+  if (!applyRes.ok) return false;
+
+  await fetchWithTimeout(
+    `${ctx.activeUrl}/Items/${encodeURIComponent(jellyfinItemId)}/Refresh?MetadataRefreshMode=FullRefresh&ImageRefreshMode=FullRefresh&ReplaceAllMetadata=true&ReplaceAllImages=true`,
+    {
+      method: 'POST',
+      headers: ctx.headers
+    },
+    10000
+  ).catch(() => {});
+
+  return true;
+};
+
+export const fetchJellyfinSingleItem = async (cfg, jellyfinItemId, networkType = '') => {
+  if (!jellyfinItemId) return null;
+  const ctx = await getJellyfinAuthContext(cfg, networkType);
+  if (!ctx) return null;
+
+  let userId = String(cfg?.userId || '').trim();
+  if (!userId) {
+    try {
+      const usersRes = await fetchWithTimeout(`${ctx.activeUrl}/Users`, { headers: ctx.headers }, 6000);
+      if (usersRes.ok) {
+        const users = await usersRes.json();
+        if (Array.isArray(users) && users[0]?.Id) {
+          userId = users[0].Id;
+        }
+      }
+    } catch {}
+  }
+
+  const endpoint = userId
+    ? `${ctx.activeUrl}/Users/${encodeURIComponent(userId)}/Items/${encodeURIComponent(jellyfinItemId)}?Fields=Overview,Genres,People,ImageTags,BackdropImageTags,ProductionYear,CommunityRating,OfficialRating`
+    : `${ctx.activeUrl}/Items/${encodeURIComponent(jellyfinItemId)}?Fields=Overview,Genres,People,ImageTags,BackdropImageTags,ProductionYear,CommunityRating,OfficialRating`;
+
+  const res = await fetchWithTimeout(endpoint, { headers: ctx.headers }, 8000);
+  if (!res.ok) return null;
+  const item = await res.json();
+  if (!item?.Id) return null;
+
+  const cacheBust = Date.now();
+  const authQuery = `api_key=${encodeURIComponent(ctx.apiKey)}`;
+  const primaryTag = item.ImageTags?.Primary;
+  const backdropTag = item.BackdropImageTags?.[0];
+
+  return {
+    Name: item.Name || '',
+    ProductionYear: item.ProductionYear || '',
+    Overview: item.Overview || '',
+    Genres: Array.isArray(item.Genres) ? item.Genres : [],
+    CommunityRating: item.CommunityRating ? Number(item.CommunityRating.toFixed(1)) : 0,
+    OfficialRating: item.OfficialRating || '',
+    Cast: Array.isArray(item.People)
+      ? item.People.filter((p) => p.Type === 'Actor').slice(0, 10).map((p) => p.Name)
+      : [],
+    PosterUrl: primaryTag
+      ? `${ctx.activeUrl}/Items/${item.Id}/Images/Primary?tag=${primaryTag}&maxWidth=600&quality=90&${authQuery}&t=${cacheBust}`
+      : '',
+    BackdropUrl: backdropTag
+      ? `${ctx.activeUrl}/Items/${item.Id}/Images/Backdrop/0?tag=${backdropTag}&maxWidth=1600&quality=85&${authQuery}&t=${cacheBust}`
+      : ''
+  };
 };
 
 export const refreshJellyfinAllLibraries = async (cfg, networkType = '') => {

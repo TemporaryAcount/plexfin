@@ -741,19 +741,6 @@ export const DetailModal = memo(function DetailModal({
                   {item.Watched ? 'Watched' : 'Mark Played'}
                 </button>
 
-                <button
-                  onClick={handleOpenFixMatch}
-                  style={{
-                    backgroundColor: theme.inputBg,
-                    color: theme.textPrimary,
-                    borderColor: theme.border
-                  }}
-                  className="flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold border active:scale-95 transition-all"
-                >
-                  <Search style={{ color: theme.accent }} className="h-4 w-4" />
-                  Fix Match
-                </button>
-
                 {aiWorkerUrl && onDeepAiFix && (
                   <button
                     type="button"
@@ -770,6 +757,19 @@ export const DetailModal = memo(function DetailModal({
                     {deepFixStatus || 'AI Deep Search & Fix'}
                   </button>
                 )}
+
+                <button
+                  onClick={handleOpenFixMatch}
+                  style={{
+                    backgroundColor: theme.surface,
+                    color: theme.textSecondary,
+                    borderColor: theme.border
+                  }}
+                  className="flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-3 text-xs font-bold border opacity-90 hover:opacity-100 active:scale-95 transition-all"
+                >
+                  <Search style={{ color: theme.textMuted }} className="h-3.5 w-3.5" />
+                  Fix Match
+                </button>
               </div>
 
               {aiError && (

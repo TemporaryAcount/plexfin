@@ -39,6 +39,7 @@ import {
   fetchSmbLibraryItems,
   fetchWebDavLibraryItems,
   fetchJellyfinLibraryItems,
+  fetchJellyfinSingleItem,
   lookupJellyfinItemId,
   normalizeServerUrl,
   QUALITY_PRESETS,
@@ -85,7 +86,7 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.3.16';
+const CURRENT_APP_VERSION = '1.3.17';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
@@ -2819,6 +2820,7 @@ export default function App() {
             );
           };
 
+          // Step 1: AI Title, Year & Synopsis Extraction
           setStatus?.('Identifying title...');
           const aiMeta = await fetchAiCleanMetadata(targetItem);
           let workingItem = applyAiMetadataToItem(targetItem, aiMeta);
@@ -2835,6 +2837,7 @@ export default function App() {
             Boolean(nasConfig.jellyfinApiKey || nasConfig.token);
 
           if (hasJellyfin) {
+            // Step 2: Automatic Jellyfin Remote Search & Apply
             setStatus?.('Searching official metadata...');
             try {
               const matches = await searchJellyfinRemoteMatch(
@@ -2850,31 +2853,63 @@ export default function App() {
                   () => normalizeServerUrl(nasConfig.jellyfinLocalUrl || nasConfig.url || '')
                 );
                 const apiKey = String(nasConfig.jellyfinApiKey || nasConfig.token || '').trim();
+                const isDirectJellyfinId =
+                  workingItem.Id &&
+                  !String(workingItem.Id).startsWith('webdav-') &&
+                  !String(workingItem.Id).startsWith('smb-');
                 const jfId =
                   workingItem.JellyfinItemId ||
+                  (isDirectJellyfinId ? workingItem.Id : '') ||
                   (activeJfUrl && apiKey
                     ? await lookupJellyfinItemId(activeJfUrl, apiKey, workingItem).catch(() => '')
                     : '');
+
+                let refreshed = null;
                 if (jfId) {
-                  await applyJellyfinRemoteMatch(nasConfig, jfId, best, networkType).catch(
+                  await applyJellyfinRemoteMatch(nasConfig, jfId, best, networkType, true).catch(
                     () => false
                   );
+                  // Step 3: Re-Fetch Updated Item & Bust Image Cache
+                  setStatus?.('Refreshing official art...');
+                  await new Promise((r) => setTimeout(r, 1500));
+                  refreshed = await fetchJellyfinSingleItem(nasConfig, jfId, networkType).catch(
+                    () => null
+                  );
                 }
+
                 const officialPatch = {
-                  Name: best.name || workingItem.Name,
-                  ProductionYear: best.year || workingItem.ProductionYear,
-                  Overview: best.overview || workingItem.Overview,
+                  Name: refreshed?.Name || best.name || workingItem.Name,
+                  ProductionYear: refreshed?.ProductionYear || best.year || workingItem.ProductionYear,
+                  Overview: refreshed?.Overview || best.overview || workingItem.Overview,
+                  Genres: refreshed?.Genres?.length ? refreshed.Genres : workingItem.Genres,
+                  CommunityRating: refreshed?.CommunityRating || workingItem.CommunityRating || 0,
+                  OfficialRating: refreshed?.OfficialRating || workingItem.OfficialRating || '',
+                  ...(refreshed?.Cast?.length ? { Cast: refreshed.Cast } : {}),
                   manualMatch: true,
                   _metaResolved: true,
-                  ...(best.posterUrl ? { PosterUrl: best.posterUrl } : {}),
-                  ...(best.backdropUrl ? { BackdropUrl: best.backdropUrl } : {})
+                  ...(refreshed?.PosterUrl
+                    ? { PosterUrl: refreshed.PosterUrl }
+                    : best.posterUrl
+                      ? { PosterUrl: best.posterUrl }
+                      : {}),
+                  ...(refreshed?.BackdropUrl
+                    ? { BackdropUrl: refreshed.BackdropUrl }
+                    : best.backdropUrl
+                      ? { BackdropUrl: best.backdropUrl }
+                      : {})
                 };
                 workingItem = { ...workingItem, ...officialPatch };
                 applyPatch(officialPatch);
               }
             } catch {
-              // Continue to artwork fallback if Jellyfin remote search is unreachable
+              // Continue to Workers AI fallback if Jellyfin remote search is unreachable
             }
+          }
+
+          // Step 4: Automatic Workers AI Fallback for Anything Still Missing
+          if (!workingItem.Overview && aiMeta.synopsis) {
+            workingItem = { ...workingItem, Overview: aiMeta.synopsis };
+            applyPatch({ Overview: aiMeta.synopsis });
           }
 
           const missingPoster = isMissingArtworkUrl(workingItem.PosterUrl);
