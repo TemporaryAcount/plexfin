@@ -171,6 +171,48 @@ export const saveArtworkBlobToDb = async (artworkKey, blob) => {
   return objUrl;
 };
 
+export const dataUrlToBlob = (dataUrl) => {
+  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) return null;
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return null;
+  const header = dataUrl.slice(0, commaIdx);
+  const base64 = dataUrl.slice(commaIdx + 1);
+  const mimeMatch = header.match(/data:([^;]+)/i);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+  const binary = atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+};
+
+export const saveArtworkDataUrlToDb = async (artworkKey, dataUrl) => {
+  const blob = dataUrlToBlob(dataUrl);
+  if (!blob) return '';
+  return await saveArtworkBlobToDb(artworkKey, blob);
+};
+
+export const rehydrateLibraryArtworkFromDb = async (items = []) => {
+  if (!Array.isArray(items) || items.length === 0) return items;
+  return await Promise.all(
+    items.map(async (item) => {
+      if (!item?.Id) return item;
+      const [posterUrl, backdropUrl] = await Promise.all([
+        getArtworkBlobUrlFromDb(`ai:poster:${item.Id}`),
+        getArtworkBlobUrlFromDb(`ai:backdrop:${item.Id}`)
+      ]);
+      if (!posterUrl && !backdropUrl) return item;
+      return {
+        ...item,
+        ...(posterUrl ? { PosterUrl: posterUrl, _aiPosterApplied: true } : {}),
+        ...(backdropUrl ? { BackdropUrl: backdropUrl, _aiBackdropApplied: true } : {})
+      };
+    })
+  );
+};
+
 export const clearLibraryAndMetadataCache = async () => {
   for (const url of activeBlobUrls.values()) {
     try {

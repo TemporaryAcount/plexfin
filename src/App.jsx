@@ -42,6 +42,7 @@ import {
   QUALITY_PRESETS,
   resolveActiveBaseUrlWithInfo,
   resolveActiveJellyfinUrl,
+  searchJellyfinRemoteMatch,
   syncJellyfinWatched
 } from './nasClient';
 import {
@@ -55,8 +56,20 @@ import {
   clearLibraryAndMetadataCache,
   loadLibraryFromDb,
   purgeStaleLibraryRecords,
+  rehydrateLibraryArtworkFromDb,
   saveLibraryToDb
 } from './dbCache';
+import {
+  AI_WORKER_URL,
+  applyAiMetadataToItem,
+  enqueueAutoAiArtwork,
+  enqueueAutoAiMetadata,
+  fetchAiCleanMetadata,
+  fetchAndStoreAiArtwork,
+  hydrateItemsWithCachedAiMetadata,
+  isMissingArtworkUrl,
+  needsAiMetadataFix
+} from './aiClient';
 import {
   DetailModal,
   EmptyLibraryState,
@@ -68,8 +81,7 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.3.14';
-const AI_WORKER_URL = 'https://plexfin.rashidirogers.workers.dev';
+const CURRENT_APP_VERSION = '1.3.15';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
@@ -396,16 +408,34 @@ export default function App() {
     } catch {}
   }, [playbackPrefs]);
 
+  // Auto-Fix Missing Metadata & Art (AI) Toggle (Enabled by default)
+  const [autoAiFixEnabled, setAutoAiFixEnabled] = useState(() => {
+    try {
+      const saved = localStorage.getItem('plexfin_auto_ai_fix');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('plexfin_auto_ai_fix', String(autoAiFixEnabled));
+    } catch {}
+  }, [autoAiFixEnabled]);
+
   // Cached Media Library State (Hydrated instantly from IndexedDB with zero network blocking)
   const [items, setItems] = useState([]);
   const [libraryHydrated, setLibraryHydrated] = useState(false);
 
   useEffect(() => {
     let mounted = true;
-    loadLibraryFromDb().then((cached) => {
+    loadLibraryFromDb().then(async (cached) => {
       if (!mounted) return;
       if (cached && cached.length > 0) {
-        setItems(organizeMediaItems(cached));
+        const withAiMeta = hydrateItemsWithCachedAiMetadata(cached);
+        const withAiArt = await rehydrateLibraryArtworkFromDb(withAiMeta);
+        if (!mounted) return;
+        setItems(organizeMediaItems(withAiArt));
       }
       setLibraryHydrated(true);
     });
@@ -842,10 +872,24 @@ export default function App() {
           if (newlyFound.length > 0 && prev.length > 0) {
             setNewArrivalBanner(`Added "${newlyFound[0].Name}" from NAS`);
           }
+          const hydratedMerged = hydrateItemsWithCachedAiMetadata(merged);
           // Persist latest scan & purge any stale records no longer on NAS
-          saveLibraryToDb(merged);
-          purgeStaleLibraryRecords(merged.map((x) => x.Id));
-          return merged;
+          saveLibraryToDb(hydratedMerged);
+          purgeStaleLibraryRecords(hydratedMerged.map((x) => x.Id));
+          rehydrateLibraryArtworkFromDb(hydratedMerged).then((withArt) => {
+            setItems((curr) =>
+              curr.map((x) => {
+                const match = withArt.find((w) => w.Id === x.Id);
+                if (!match) return x;
+                return {
+                  ...x,
+                  ...(match._aiPosterApplied ? { PosterUrl: match.PosterUrl, _aiPosterApplied: true } : {}),
+                  ...(match._aiBackdropApplied ? { BackdropUrl: match.BackdropUrl, _aiBackdropApplied: true } : {})
+                };
+              })
+            );
+          });
+          return hydratedMerged;
         });
 
         setLastCheckedTime(
@@ -865,6 +909,38 @@ export default function App() {
     [applyWatchState]
   );
 
+  const applyAiMetaFixCallback = useCallback((itemId, aiMeta) => {
+    setItems((prev) => prev.map((x) => (x.Id === itemId ? applyAiMetadataToItem(x, aiMeta) : x)));
+    setSelectedItem((prev) =>
+      prev && prev.Id === itemId ? applyAiMetadataToItem(prev, aiMeta) : prev
+    );
+  }, []);
+
+  const applyAiArtFixCallback = useCallback((itemId, aspect, artUrl) => {
+    const patch =
+      aspect === 'poster'
+        ? { PosterUrl: artUrl, _aiPosterApplied: true }
+        : { BackdropUrl: artUrl, _aiBackdropApplied: true };
+    setItems((prev) => prev.map((x) => (x.Id === itemId ? { ...x, ...patch } : x)));
+    setSelectedItem((prev) => (prev && prev.Id === itemId ? { ...prev, ...patch } : prev));
+  }, []);
+
+  const triggerAutoAiForItem = useCallback(
+    (targetItem, includeBackdrop = false) => {
+      if (!autoAiFixEnabled || !targetItem?.Id) return;
+      if (needsAiMetadataFix(targetItem)) {
+        enqueueAutoAiMetadata(targetItem, applyAiMetaFixCallback);
+      }
+      if (isMissingArtworkUrl(targetItem.PosterUrl)) {
+        enqueueAutoAiArtwork(targetItem, 'poster', applyAiArtFixCallback);
+      }
+      if (includeBackdrop && isMissingArtworkUrl(targetItem.BackdropUrl)) {
+        enqueueAutoAiArtwork(targetItem, 'backdrop', applyAiArtFixCallback);
+      }
+    },
+    [autoAiFixEnabled, applyAiMetaFixCallback, applyAiArtFixCallback]
+  );
+
   // Lazy viewport-driven metadata & local NAS artwork handler
   const handleRequestMetadata = useCallback(
     (targetItem) => {
@@ -880,18 +956,32 @@ export default function App() {
           );
         }
       });
+      triggerAutoAiForItem(targetItem, false);
     },
-    [nasConfig]
+    [nasConfig, triggerAutoAiForItem]
   );
 
-  const handleSelectItem = useCallback((item) => {
-    if (item.IsNew) {
-      setItems((prev) =>
-        prev.map((x) => (x.Id === item.Id ? { ...x, IsNew: false } : x))
-      );
-    }
-    setSelectedItem({ ...item, IsNew: false });
-  }, []);
+  const handleArtworkImageError = useCallback(
+    (targetItem, aspect = 'poster') => {
+      if (!autoAiFixEnabled || !targetItem?.Id) return;
+      enqueueAutoAiArtwork(targetItem, aspect, applyAiArtFixCallback);
+    },
+    [autoAiFixEnabled, applyAiArtFixCallback]
+  );
+
+  const handleSelectItem = useCallback(
+    (item) => {
+      if (item.IsNew) {
+        setItems((prev) =>
+          prev.map((x) => (x.Id === item.Id ? { ...x, IsNew: false } : x))
+        );
+      }
+      const nextItem = { ...item, IsNew: false };
+      setSelectedItem(nextItem);
+      triggerAutoAiForItem(nextItem, true);
+    },
+    [triggerAutoAiForItem]
+  );
 
   // Trigger manual NAS folder scan
   const handleManualFolderScan = async () => {
@@ -1422,6 +1512,7 @@ export default function App() {
             resetKey={`search:${searchQuery}`}
             onSelect={handleSelectItem}
             onRequestMetadata={handleRequestMetadata}
+            onImageError={handleArtworkImageError}
           />
         </main>
       ) : (
@@ -1539,6 +1630,7 @@ export default function App() {
                           wide
                           onSelect={handleSelectItem}
                           onRequestMetadata={handleRequestMetadata}
+                    onImageError={handleArtworkImageError}
                         />
                       </section>
                     )}
@@ -1567,6 +1659,7 @@ export default function App() {
                           theme={theme}
                           onSelect={handleSelectItem}
                           onRequestMetadata={handleRequestMetadata}
+                    onImageError={handleArtworkImageError}
                         />
                       </section>
                     )}
@@ -1595,6 +1688,7 @@ export default function App() {
                           theme={theme}
                           onSelect={handleSelectItem}
                           onRequestMetadata={handleRequestMetadata}
+                    onImageError={handleArtworkImageError}
                         />
                       </section>
                     )}
@@ -1677,6 +1771,7 @@ export default function App() {
                     resetKey={`${activeTab}:${selectedGenre}`}
                     onSelect={handleSelectItem}
                     onRequestMetadata={handleRequestMetadata}
+                    onImageError={handleArtworkImageError}
                   />
                 </>
               )}
@@ -2384,6 +2479,18 @@ export default function App() {
                     />
                     <span style={{ color: theme.textPrimary }}>Auto-Play Next Episode</span>
                   </label>
+
+                  <label className="flex items-center gap-2.5 text-xs font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoAiFixEnabled}
+                      onChange={(e) => setAutoAiFixEnabled(e.target.checked)}
+                      className="h-4 w-4 rounded"
+                    />
+                    <span style={{ color: theme.textPrimary }}>
+                      Auto-Fix Missing Metadata &amp; Art (AI)
+                    </span>
+                  </label>
                 </div>
               </section>
 
@@ -2617,6 +2724,36 @@ export default function App() {
           if (bannerMessage) {
             setNewArrivalBanner(bannerMessage);
           }
+        }}
+        onImageError={handleArtworkImageError}
+        onSearchJellyfinRemote={async (targetItem, query, year) =>
+          await searchJellyfinRemoteMatch(nasConfig, targetItem, query, year, networkType)
+        }
+        onForceAiReplace={async (targetItem) => {
+          const aiMeta = await fetchAiCleanMetadata(targetItem);
+          const withMeta = applyAiMetadataToItem(targetItem, aiMeta);
+          const [posterUrl, backdropUrl] = await Promise.all([
+            fetchAndStoreAiArtwork(withMeta, 'poster').catch(() => ''),
+            fetchAndStoreAiArtwork(withMeta, 'backdrop').catch(() => '')
+          ]);
+          const patch = {
+            Name: withMeta.Name,
+            ProductionYear: withMeta.ProductionYear,
+            Genres: withMeta.Genres,
+            Overview: withMeta.Overview,
+            _aiMetaApplied: true,
+            ...(posterUrl ? { PosterUrl: posterUrl, _aiPosterApplied: true } : {}),
+            ...(backdropUrl ? { BackdropUrl: backdropUrl, _aiBackdropApplied: true } : {})
+          };
+          setItems((prev) => {
+            const next = prev.map((x) => (x.Id === targetItem.Id ? { ...x, ...patch } : x));
+            saveLibraryToDb(next);
+            return next;
+          });
+          setSelectedItem((prev) =>
+            prev && prev.Id === targetItem.Id ? { ...prev, ...patch } : prev
+          );
+          setNewArrivalBanner(`Replaced metadata & art with AI for "${patch.Name}"`);
         }}
         onClose={() => setSelectedItem(null)}
       />

@@ -1395,3 +1395,65 @@ export const syncJellyfinWatched = async (cfg, itemId, watched, appVersion = '1.
     // Best-effort remote sync; local state is already persisted
   }
 };
+
+export const hasMessyMediaFilename = (raw = '') => {
+  if (!raw || typeof raw !== 'string') return false;
+  return /(\.1080p\.|\.720p\.|\.2160p\.|\.web\b|\.bluray\b|\.x264\b|\.x265\b|_)/i.test(raw);
+};
+
+export const searchJellyfinRemoteMatch = async (
+  cfg,
+  item,
+  query,
+  year = null,
+  networkType = ''
+) => {
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) return [];
+
+  const activeUrl = await resolveActiveJellyfinUrl(cfg, networkType).catch(() =>
+    normalizeServerUrl(cfg?.jellyfinLocalUrl || cfg?.url || '')
+  );
+  const apiKey = String(cfg?.jellyfinApiKey || cfg?.token || '').trim();
+  if (!activeUrl || !apiKey) return [];
+
+  const isSeries = item?.Type === 'Series';
+  const endpoint = isSeries ? '/Items/RemoteSearch/Series' : '/Items/RemoteSearch/Movie';
+  const searchInfo = { Name: cleanQuery };
+  const parsedYear = Number(year);
+  if (Number.isFinite(parsedYear) && parsedYear > 1900) {
+    searchInfo.Year = parsedYear;
+  }
+
+  const res = await fetchWithTimeout(
+    `${activeUrl}${endpoint}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Emby-Authorization': getEmbyAuthHeader(apiKey)
+      },
+      body: JSON.stringify({ SearchInfo: searchInfo })
+    },
+    10000
+  );
+
+  if (!res.ok) {
+    throw new Error(`Jellyfin RemoteSearch failed (HTTP ${res.status}).`);
+  }
+
+  const results = await res.json();
+  if (!Array.isArray(results)) return [];
+
+  return results.slice(0, 12).map((entry, idx) => ({
+    id: `jf-${entry.ProviderIds?.Tmdb || entry.ProviderIds?.Imdb || idx}`,
+    name: entry.Name || cleanQuery,
+    year: entry.ProductionYear || null,
+    overview: entry.Overview || '',
+    posterUrl: entry.ImageUrl || '',
+    backdropUrl: entry.ImageUrl || '',
+    providerIds: entry.ProviderIds || {},
+    searchProviderName: entry.SearchProviderName || 'Jellyfin',
+    rawResult: entry
+  }));
+};

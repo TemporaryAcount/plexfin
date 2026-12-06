@@ -133,7 +133,7 @@ async function handleArtwork(request, env) {
   const mediaType = String(body.mediaType || 'Movie').trim();
   const genres = Array.isArray(body.genres) ? body.genres.join(', ') : String(body.genres || '');
   const synopsis = String(body.synopsis || '').trim();
-  const variant = body.variant === 'poster' ? 'poster' : 'backdrop';
+  const variant = (body.aspect || body.variant) === 'poster' ? 'poster' : 'backdrop';
 
   if (!title) {
     return jsonResponse({ error: 'Missing title for artwork generation.' }, 400);
@@ -158,7 +158,7 @@ async function handleArtwork(request, env) {
   });
 
   const imageDataUrl = await toImageDataUrl(aiResult);
-  return jsonResponse({ imageDataUrl, variant });
+  return jsonResponse({ imageDataUrl, variant, aspect: variant });
 }
 
 async function handleVision(request, env) {

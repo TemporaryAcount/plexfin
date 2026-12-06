@@ -15,6 +15,8 @@ import {
   X
 } from 'lucide-react';
 import { cleanMediaTitle } from '../nasClient';
+import { saveArtworkDataUrlToDb } from '../dbCache';
+import { saveCachedAiMetadata } from '../aiClient';
 import {
   resolveCandidateWithEpisodes,
   searchMetadataCandidates
@@ -112,7 +114,8 @@ export const PosterCard = memo(function PosterCard({
   theme,
   wide = false,
   onSelect,
-  onRequestMetadata
+  onRequestMetadata,
+  onImageError
 }) {
   const cardRef = useRef(null);
 
@@ -163,6 +166,7 @@ export const PosterCard = memo(function PosterCard({
           alt={item.Name}
           loading="lazy"
           decoding="async"
+          onError={() => onImageError?.(item, wide ? 'backdrop' : 'poster')}
           className="h-full w-full object-cover"
         />
 
@@ -268,7 +272,8 @@ export const PaginatedRow = memo(function PaginatedRow({
   theme,
   wide = false,
   onSelect,
-  onRequestMetadata
+  onRequestMetadata,
+  onImageError
 }) {
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const visibleItems = useMemo(() => items.slice(0, visibleCount), [items, visibleCount]);
@@ -284,6 +289,7 @@ export const PaginatedRow = memo(function PaginatedRow({
           wide={wide}
           onSelect={onSelect}
           onRequestMetadata={onRequestMetadata}
+          onImageError={onImageError}
         />
       ))}
       {hasMore && (
@@ -316,7 +322,8 @@ export const PaginatedGrid = memo(function PaginatedGrid({
   theme,
   resetKey = '',
   onSelect,
-  onRequestMetadata
+  onRequestMetadata,
+  onImageError
 }) {
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const sentinelRef = useRef(null);
@@ -352,6 +359,7 @@ export const PaginatedGrid = memo(function PaginatedGrid({
               theme={theme}
               onSelect={onSelect}
               onRequestMetadata={onRequestMetadata}
+              onImageError={onImageError}
             />
           </div>
         ))}
@@ -390,6 +398,9 @@ export const DetailModal = memo(function DetailModal({
   onToggleWatched,
   onApplyManualMatch,
   onApplyAiUpdate,
+  onImageError,
+  onSearchJellyfinRemote,
+  onForceAiReplace,
   onClose
 }) {
   const seasons = useMemo(() => {
@@ -427,6 +438,12 @@ export const DetailModal = memo(function DetailModal({
   const [aiError, setAiError] = useState('');
   const [visionResult, setVisionResult] = useState(null);
 
+  // Fix Mismatch (AI + Jellyfin RemoteSearch) state
+  const [fixMismatchOpen, setFixMismatchOpen] = useState(false);
+  const [mismatchBusy, setMismatchBusy] = useState('');
+  const [mismatchParsed, setMismatchParsed] = useState(null);
+  const [mismatchResults, setMismatchResults] = useState([]);
+
   useEffect(() => {
     setSelectedSeason(defaultSeason);
     setSelectedVersionIdx(0);
@@ -436,6 +453,10 @@ export const DetailModal = memo(function DetailModal({
     setAiBusyAction('');
     setAiError('');
     setVisionResult(null);
+    setFixMismatchOpen(false);
+    setMismatchBusy('');
+    setMismatchParsed(null);
+    setMismatchResults([]);
   }, [defaultSeason, item?.Id]);
 
   const handleAiCleanMetadata = useCallback(async () => {
@@ -455,7 +476,8 @@ export const DetailModal = memo(function DetailModal({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-      const patch = {};
+      saveCachedAiMetadata(item.Id, data);
+      const patch = { _aiMetaApplied: true };
       if (data.cleanTitle) patch.Name = data.cleanTitle;
       if (data.year) patch.ProductionYear = data.year;
       if (Array.isArray(data.genres) && data.genres.length > 0) patch.Genres = data.genres;
@@ -481,15 +503,22 @@ export const DetailModal = memo(function DetailModal({
           mediaType: item.Type,
           genres: item.Genres || [],
           synopsis: item.Overview || '',
-          variant: 'backdrop'
+          aspect: 'backdrop'
         })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
       if (!data.imageDataUrl) throw new Error('No image returned from AI artwork endpoint.');
-      const patch = { BackdropUrl: data.imageDataUrl };
+      const storedBackdrop =
+        (await saveArtworkDataUrlToDb(`ai:backdrop:${item.Id}`, data.imageDataUrl)) ||
+        data.imageDataUrl;
+      const patch = { BackdropUrl: storedBackdrop, _aiBackdropApplied: true };
       if (!item.PosterUrl || item.PosterUrl.startsWith('data:image/svg+xml')) {
-        patch.PosterUrl = data.imageDataUrl;
+        const storedPoster =
+          (await saveArtworkDataUrlToDb(`ai:poster:${item.Id}`, data.imageDataUrl)) ||
+          data.imageDataUrl;
+        patch.PosterUrl = storedPoster;
+        patch._aiPosterApplied = true;
       }
       onApplyAiUpdate?.(item.Id, patch, `Generated AI artwork for "${item.Name}"`);
     } catch (err) {
@@ -498,6 +527,57 @@ export const DetailModal = memo(function DetailModal({
       setAiBusyAction('');
     }
   }, [item, aiWorkerUrl, aiBusyAction, onApplyAiUpdate]);
+
+  const handleMismatchAiJellyfinSearch = useCallback(async () => {
+    if (!item || !aiWorkerUrl || mismatchBusy) return;
+    setMismatchBusy('search');
+    setAiError('');
+    setMismatchResults([]);
+    try {
+      const res = await fetch(`${aiWorkerUrl}/api/ai/metadata`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: item.Name,
+          fileName: item.FileName || item.RelativePath || item.Name,
+          mediaType: item.Type,
+          overview: item.Overview || ''
+        })
+      });
+      const parsed = await res.json();
+      if (!res.ok) throw new Error(parsed?.error || `HTTP ${res.status}`);
+      setMismatchParsed(parsed);
+      saveCachedAiMetadata(item.Id, parsed);
+
+      const results = onSearchJellyfinRemote
+        ? await onSearchJellyfinRemote(item, parsed.cleanTitle || item.Name, parsed.year)
+        : [];
+      setMismatchResults(Array.isArray(results) ? results : []);
+      if (!results || results.length === 0) {
+        setAiError(
+          `AI parsed "${parsed.cleanTitle || item.Name}"${parsed.year ? ` (${parsed.year})` : ''}, but Jellyfin RemoteSearch returned no matches.`
+        );
+      }
+    } catch (err) {
+      setAiError(err?.message || 'Failed to search Jellyfin RemoteSearch.');
+    } finally {
+      setMismatchBusy('');
+    }
+  }, [item, aiWorkerUrl, mismatchBusy, onSearchJellyfinRemote]);
+
+  const handleMismatchForceAi = useCallback(async () => {
+    if (!item || !onForceAiReplace || mismatchBusy) return;
+    setMismatchBusy('force');
+    setAiError('');
+    try {
+      await onForceAiReplace(item);
+      setFixMismatchOpen(false);
+    } catch (err) {
+      setAiError(err?.message || 'Failed to force-replace with Workers AI.');
+    } finally {
+      setMismatchBusy('');
+    }
+  }, [item, onForceAiReplace, mismatchBusy]);
 
   const handleAiAnalyzeThumbnail = useCallback(async () => {
     if (!item || !aiWorkerUrl || aiBusyAction) return;
@@ -628,6 +708,7 @@ export const DetailModal = memo(function DetailModal({
           <img
             src={item.BackdropUrl}
             alt={item.Name}
+            onError={() => onImageError?.(item, 'backdrop')}
             className="relative z-10 h-full w-full object-contain object-center"
           />
           <div
@@ -643,6 +724,7 @@ export const DetailModal = memo(function DetailModal({
             <img
               src={item.PosterUrl}
               alt={item.Name}
+              onError={() => onImageError?.(item, 'poster')}
               style={{ borderColor: theme.border }}
               className="hidden sm:block w-36 aspect-[2/3] rounded-xl object-cover border shadow-2xl flex-shrink-0"
             />
@@ -825,7 +907,147 @@ export const DetailModal = memo(function DetailModal({
                   <Search style={{ color: theme.accent }} className="h-4 w-4" />
                   Fix Match
                 </button>
+
+                {aiWorkerUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setFixMismatchOpen((v) => !v)}
+                    style={{
+                      backgroundColor: fixMismatchOpen ? theme.accentSoft : theme.inputBg,
+                      color: fixMismatchOpen ? theme.accent : theme.textPrimary,
+                      borderColor: fixMismatchOpen ? theme.accent : theme.border
+                    }}
+                    className="flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold border active:scale-95 transition-all"
+                  >
+                    <RefreshCw style={{ color: theme.accent }} className="h-4 w-4" />
+                    Fix Mismatch
+                  </button>
+                )}
               </div>
+
+              {fixMismatchOpen && (
+                <div
+                  style={{ backgroundColor: theme.inputBg, borderColor: theme.border }}
+                  className="mt-3 rounded-2xl border p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 style={{ color: theme.textPrimary }} className="text-xs font-extrabold">
+                        Fix Mismatch (Workers AI + Jellyfin)
+                      </h3>
+                      <p style={{ color: theme.textMuted }} className="text-[11px]">
+                        Re-parse filename with AI to search official Jellyfin posters, or force-replace with Workers AI.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFixMismatchOpen(false)}
+                      style={{ color: theme.textMuted }}
+                      className="p-1 rounded hover:opacity-80"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(mismatchBusy)}
+                      onClick={handleMismatchAiJellyfinSearch}
+                      style={{ backgroundColor: theme.accent, color: theme.accentText }}
+                      className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold disabled:opacity-50 active:scale-95 transition-all"
+                    >
+                      <Search className={`h-3.5 w-3.5 ${mismatchBusy === 'search' ? 'animate-spin' : ''}`} />
+                      {mismatchBusy === 'search'
+                        ? 'Parsing & Searching...'
+                        : 'AI Parse + Search Jellyfin'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(mismatchBusy)}
+                      onClick={handleMismatchForceAi}
+                      style={{
+                        backgroundColor: theme.surface,
+                        color: theme.textPrimary,
+                        borderColor: theme.border
+                      }}
+                      className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border disabled:opacity-50 active:scale-95 transition-all"
+                    >
+                      <Sparkles style={{ color: theme.accent }} className={`h-3.5 w-3.5 ${mismatchBusy === 'force' ? 'animate-spin' : ''}`} />
+                      {mismatchBusy === 'force'
+                        ? 'Replacing with AI...'
+                        : 'Force Replace with Workers AI'}
+                    </button>
+                  </div>
+
+                  {mismatchParsed && (
+                    <p style={{ color: theme.textSecondary }} className="text-[11px]">
+                      AI parsed: <strong>{mismatchParsed.cleanTitle}</strong>
+                      {mismatchParsed.year ? ` (${mismatchParsed.year})` : ''}
+                    </p>
+                  )}
+
+                  {mismatchResults.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pt-1">
+                      {mismatchResults.map((cand) => (
+                        <div
+                          key={cand.id}
+                          style={{ backgroundColor: theme.surface, borderColor: theme.border }}
+                          className="flex items-center gap-3 rounded-xl border p-2.5"
+                        >
+                          {cand.posterUrl ? (
+                            <img
+                              src={cand.posterUrl}
+                              alt={cand.name}
+                              className="h-16 w-11 rounded-md object-cover flex-shrink-0"
+                            />
+                          ) : (
+                            <div
+                              style={{ backgroundColor: theme.inputBg }}
+                              className="h-16 w-11 rounded-md flex items-center justify-center flex-shrink-0 text-[10px]"
+                            >
+                              No Art
+                            </div>
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <p style={{ color: theme.textPrimary }} className="text-xs font-extrabold truncate">
+                              {cand.name}
+                            </p>
+                            <p style={{ color: theme.textMuted }} className="text-[10px]">
+                              {cand.year || 'Unknown year'} • {cand.searchProviderName}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const patch = {
+                                  Name: cand.name,
+                                  ProductionYear: cand.year || item.ProductionYear,
+                                  Overview: cand.overview || mismatchParsed?.synopsis || item.Overview,
+                                  manualMatch: true,
+                                  _metaResolved: true,
+                                  ...(cand.posterUrl ? { PosterUrl: cand.posterUrl } : {}),
+                                  ...(cand.backdropUrl ? { BackdropUrl: cand.backdropUrl } : {})
+                                };
+                                onApplyAiUpdate?.(
+                                  item.Id,
+                                  patch,
+                                  `Applied official Jellyfin match for "${cand.name}"`
+                                );
+                                setFixMismatchOpen(false);
+                              }}
+                              style={{ backgroundColor: theme.accent, color: theme.accentText }}
+                              className="mt-1.5 rounded-lg px-2.5 py-1 text-[10px] font-extrabold"
+                            >
+                              Apply Official Match
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {aiWorkerUrl && (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
