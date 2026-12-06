@@ -1457,3 +1457,117 @@ export const searchJellyfinRemoteMatch = async (
     rawResult: entry
   }));
 };
+
+const getJellyfinAuthContext = async (cfg, networkType = '') => {
+  const activeUrl = await resolveActiveJellyfinUrl(cfg, networkType).catch(() =>
+    normalizeServerUrl(cfg?.jellyfinLocalUrl || cfg?.url || '')
+  );
+  const apiKey = String(cfg?.jellyfinApiKey || cfg?.token || '').trim();
+  if (!activeUrl || !apiKey) return null;
+  return {
+    activeUrl,
+    apiKey,
+    headers: {
+      'X-Emby-Token': apiKey,
+      'X-Emby-Authorization': getEmbyAuthHeader(apiKey)
+    }
+  };
+};
+
+export const applyJellyfinRemoteMatch = async (
+  cfg,
+  jellyfinItemId,
+  candidate,
+  networkType = ''
+) => {
+  if (!jellyfinItemId || !candidate) return false;
+  const ctx = await getJellyfinAuthContext(cfg, networkType);
+  if (!ctx) return false;
+
+  const payload = candidate.rawResult || {
+    Name: candidate.name,
+    ProductionYear: candidate.year || undefined,
+    ProviderIds: candidate.providerIds || {},
+    SearchProviderName: candidate.searchProviderName || 'TheMovieDb'
+  };
+
+  const res = await fetchWithTimeout(
+    `${ctx.activeUrl}/Items/RemoteSearch/Apply/${encodeURIComponent(jellyfinItemId)}?ReplaceAllImages=false`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...ctx.headers
+      },
+      body: JSON.stringify(payload)
+    },
+    10000
+  );
+  return res.ok;
+};
+
+export const refreshJellyfinAllLibraries = async (cfg, networkType = '') => {
+  const ctx = await getJellyfinAuthContext(cfg, networkType);
+  if (!ctx) return { ok: false, skipped: true };
+
+  const res = await fetchWithTimeout(
+    `${ctx.activeUrl}/Library/Refresh`,
+    {
+      method: 'POST',
+      headers: ctx.headers
+    },
+    10000
+  );
+  if (!res.ok) {
+    throw new Error(`Jellyfin /Library/Refresh failed (HTTP ${res.status}).`);
+  }
+  return { ok: true };
+};
+
+export const refreshJellyfinCategoryLibrary = async (
+  cfg,
+  collectionType = 'movies',
+  networkType = ''
+) => {
+  const ctx = await getJellyfinAuthContext(cfg, networkType);
+  if (!ctx) return { ok: false, skipped: true };
+
+  const foldersRes = await fetchWithTimeout(
+    `${ctx.activeUrl}/Library/MediaFolders`,
+    {
+      method: 'GET',
+      headers: ctx.headers
+    },
+    8000
+  );
+  if (!foldersRes.ok) {
+    throw new Error(`Jellyfin /Library/MediaFolders failed (HTTP ${foldersRes.status}).`);
+  }
+  const foldersJson = await foldersRes.json();
+  const folders = Array.isArray(foldersJson?.Items)
+    ? foldersJson.Items
+    : Array.isArray(foldersJson)
+      ? foldersJson
+      : [];
+
+  const targetFolder = folders.find(
+    (f) => String(f?.CollectionType || '').toLowerCase() === String(collectionType).toLowerCase()
+  );
+
+  if (!targetFolder?.Id) {
+    return await refreshJellyfinAllLibraries(cfg, networkType);
+  }
+
+  const refreshRes = await fetchWithTimeout(
+    `${ctx.activeUrl}/Items/${encodeURIComponent(targetFolder.Id)}/Refresh?Recursive=true&MetadataRefreshMode=Default&ImageRefreshMode=Default`,
+    {
+      method: 'POST',
+      headers: ctx.headers
+    },
+    10000
+  );
+  if (!refreshRes.ok) {
+    throw new Error(`Jellyfin library refresh failed (HTTP ${refreshRes.status}).`);
+  }
+  return { ok: true, libraryId: targetFolder.Id, libraryName: targetFolder.Name || collectionType };
+};

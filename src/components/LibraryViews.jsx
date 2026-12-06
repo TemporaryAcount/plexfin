@@ -2,9 +2,7 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import {
   ArrowLeft,
   Check,
-  Eye,
   HardDrive,
-  ImagePlus,
   Play,
   RefreshCw,
   Search,
@@ -15,8 +13,6 @@ import {
   X
 } from 'lucide-react';
 import { cleanMediaTitle } from '../nasClient';
-import { saveArtworkDataUrlToDb } from '../dbCache';
-import { saveCachedAiMetadata } from '../aiClient';
 import {
   resolveCandidateWithEpisodes,
   searchMetadataCandidates
@@ -397,10 +393,8 @@ export const DetailModal = memo(function DetailModal({
   onPlayEpisode,
   onToggleWatched,
   onApplyManualMatch,
-  onApplyAiUpdate,
   onImageError,
-  onSearchJellyfinRemote,
-  onForceAiReplace,
+  onDeepAiFix,
   onClose
 }) {
   const seasons = useMemo(() => {
@@ -433,16 +427,9 @@ export const DetailModal = memo(function DetailModal({
   const [searchingMatch, setSearchingMatch] = useState(false);
   const [applyingCandidateId, setApplyingCandidateId] = useState('');
 
-  // Workers AI state
-  const [aiBusyAction, setAiBusyAction] = useState('');
+  // Unified AI Deep Search & Fix state
+  const [deepFixStatus, setDeepFixStatus] = useState('');
   const [aiError, setAiError] = useState('');
-  const [visionResult, setVisionResult] = useState(null);
-
-  // Fix Mismatch (AI + Jellyfin RemoteSearch) state
-  const [fixMismatchOpen, setFixMismatchOpen] = useState(false);
-  const [mismatchBusy, setMismatchBusy] = useState('');
-  const [mismatchParsed, setMismatchParsed] = useState(null);
-  const [mismatchResults, setMismatchResults] = useState([]);
 
   useEffect(() => {
     setSelectedSeason(defaultSeason);
@@ -450,163 +437,22 @@ export const DetailModal = memo(function DetailModal({
     setFixMatchOpen(false);
     setMatchCandidates([]);
     setApplyingCandidateId('');
-    setAiBusyAction('');
+    setDeepFixStatus('');
     setAiError('');
-    setVisionResult(null);
-    setFixMismatchOpen(false);
-    setMismatchBusy('');
-    setMismatchParsed(null);
-    setMismatchResults([]);
   }, [defaultSeason, item?.Id]);
 
-  const handleAiCleanMetadata = useCallback(async () => {
-    if (!item || !aiWorkerUrl || aiBusyAction) return;
-    setAiBusyAction('metadata');
+  const handleRunDeepAiFix = useCallback(async () => {
+    if (!item || !onDeepAiFix || deepFixStatus) return;
     setAiError('');
+    setDeepFixStatus('Identifying title...');
     try {
-      const res = await fetch(`${aiWorkerUrl}/api/ai/metadata`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: item.Name,
-          fileName: item.FileName || item.RelativePath || item.Name,
-          mediaType: item.Type,
-          overview: item.Overview || ''
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-      saveCachedAiMetadata(item.Id, data);
-      const patch = { _aiMetaApplied: true };
-      if (data.cleanTitle) patch.Name = data.cleanTitle;
-      if (data.year) patch.ProductionYear = data.year;
-      if (Array.isArray(data.genres) && data.genres.length > 0) patch.Genres = data.genres;
-      if (data.synopsis) patch.Overview = data.synopsis;
-      onApplyAiUpdate?.(item.Id, patch, `AI cleaned metadata for "${patch.Name || item.Name}"`);
+      await onDeepAiFix(item, setDeepFixStatus);
     } catch (err) {
-      setAiError(err?.message || 'Failed to clean metadata with AI.');
+      setAiError(err?.message || 'AI Deep Search & Fix failed.');
     } finally {
-      setAiBusyAction('');
+      setDeepFixStatus('');
     }
-  }, [item, aiWorkerUrl, aiBusyAction, onApplyAiUpdate]);
-
-  const handleAiGenerateArt = useCallback(async () => {
-    if (!item || !aiWorkerUrl || aiBusyAction) return;
-    setAiBusyAction('artwork');
-    setAiError('');
-    try {
-      const res = await fetch(`${aiWorkerUrl}/api/ai/artwork`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: item.Name,
-          mediaType: item.Type,
-          genres: item.Genres || [],
-          synopsis: item.Overview || '',
-          aspect: 'backdrop'
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-      if (!data.imageDataUrl) throw new Error('No image returned from AI artwork endpoint.');
-      const storedBackdrop =
-        (await saveArtworkDataUrlToDb(`ai:backdrop:${item.Id}`, data.imageDataUrl)) ||
-        data.imageDataUrl;
-      const patch = { BackdropUrl: storedBackdrop, _aiBackdropApplied: true };
-      if (!item.PosterUrl || item.PosterUrl.startsWith('data:image/svg+xml')) {
-        const storedPoster =
-          (await saveArtworkDataUrlToDb(`ai:poster:${item.Id}`, data.imageDataUrl)) ||
-          data.imageDataUrl;
-        patch.PosterUrl = storedPoster;
-        patch._aiPosterApplied = true;
-      }
-      onApplyAiUpdate?.(item.Id, patch, `Generated AI artwork for "${item.Name}"`);
-    } catch (err) {
-      setAiError(err?.message || 'Failed to generate AI artwork.');
-    } finally {
-      setAiBusyAction('');
-    }
-  }, [item, aiWorkerUrl, aiBusyAction, onApplyAiUpdate]);
-
-  const handleMismatchAiJellyfinSearch = useCallback(async () => {
-    if (!item || !aiWorkerUrl || mismatchBusy) return;
-    setMismatchBusy('search');
-    setAiError('');
-    setMismatchResults([]);
-    try {
-      const res = await fetch(`${aiWorkerUrl}/api/ai/metadata`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: item.Name,
-          fileName: item.FileName || item.RelativePath || item.Name,
-          mediaType: item.Type,
-          overview: item.Overview || ''
-        })
-      });
-      const parsed = await res.json();
-      if (!res.ok) throw new Error(parsed?.error || `HTTP ${res.status}`);
-      setMismatchParsed(parsed);
-      saveCachedAiMetadata(item.Id, parsed);
-
-      const results = onSearchJellyfinRemote
-        ? await onSearchJellyfinRemote(item, parsed.cleanTitle || item.Name, parsed.year)
-        : [];
-      setMismatchResults(Array.isArray(results) ? results : []);
-      if (!results || results.length === 0) {
-        setAiError(
-          `AI parsed "${parsed.cleanTitle || item.Name}"${parsed.year ? ` (${parsed.year})` : ''}, but Jellyfin RemoteSearch returned no matches.`
-        );
-      }
-    } catch (err) {
-      setAiError(err?.message || 'Failed to search Jellyfin RemoteSearch.');
-    } finally {
-      setMismatchBusy('');
-    }
-  }, [item, aiWorkerUrl, mismatchBusy, onSearchJellyfinRemote]);
-
-  const handleMismatchForceAi = useCallback(async () => {
-    if (!item || !onForceAiReplace || mismatchBusy) return;
-    setMismatchBusy('force');
-    setAiError('');
-    try {
-      await onForceAiReplace(item);
-      setFixMismatchOpen(false);
-    } catch (err) {
-      setAiError(err?.message || 'Failed to force-replace with Workers AI.');
-    } finally {
-      setMismatchBusy('');
-    }
-  }, [item, onForceAiReplace, mismatchBusy]);
-
-  const handleAiAnalyzeThumbnail = useCallback(async () => {
-    if (!item || !aiWorkerUrl || aiBusyAction) return;
-    const sourceUrl = item.BackdropUrl || item.PosterUrl;
-    if (!sourceUrl) {
-      setAiError('No thumbnail image available to analyze.');
-      return;
-    }
-    setAiBusyAction('vision');
-    setAiError('');
-    try {
-      const imageDataUrl = await prepareImageDataUrlForVision(sourceUrl);
-      const payload = imageDataUrl
-        ? { title: item.Name, imageDataUrl }
-        : { title: item.Name, imageUrl: sourceUrl };
-      const res = await fetch(`${aiWorkerUrl}/api/ai/vision`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-      setVisionResult(data);
-    } catch (err) {
-      setAiError(err?.message || 'Failed to analyze thumbnail with AI.');
-    } finally {
-      setAiBusyAction('');
-    }
-  }, [item, aiWorkerUrl, aiBusyAction]);
+  }, [item, onDeepAiFix, deepFixStatus]);
 
   const runCandidateSearch = useCallback(
     async (q, y, src) => {
@@ -908,264 +754,27 @@ export const DetailModal = memo(function DetailModal({
                   Fix Match
                 </button>
 
-                {aiWorkerUrl && (
+                {aiWorkerUrl && onDeepAiFix && (
                   <button
                     type="button"
-                    onClick={() => setFixMismatchOpen((v) => !v)}
+                    disabled={Boolean(deepFixStatus)}
+                    onClick={handleRunDeepAiFix}
                     style={{
-                      backgroundColor: fixMismatchOpen ? theme.accentSoft : theme.inputBg,
-                      color: fixMismatchOpen ? theme.accent : theme.textPrimary,
-                      borderColor: fixMismatchOpen ? theme.accent : theme.border
+                      backgroundColor: '#2563eb',
+                      color: '#ffffff',
+                      borderColor: '#3b82f6'
                     }}
-                    className="flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold border active:scale-95 transition-all"
+                    className="flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-extrabold border shadow-lg shadow-blue-600/25 disabled:opacity-75 active:scale-95 transition-all"
                   >
-                    <RefreshCw style={{ color: theme.accent }} className="h-4 w-4" />
-                    Fix Mismatch
+                    <Sparkles className={`h-4 w-4 ${deepFixStatus ? 'animate-spin' : ''}`} />
+                    {deepFixStatus || 'AI Deep Search & Fix'}
                   </button>
                 )}
               </div>
 
-              {fixMismatchOpen && (
-                <div
-                  style={{ backgroundColor: theme.inputBg, borderColor: theme.border }}
-                  className="mt-3 rounded-2xl border p-4 space-y-3"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 style={{ color: theme.textPrimary }} className="text-xs font-extrabold">
-                        Fix Mismatch (Workers AI + Jellyfin)
-                      </h3>
-                      <p style={{ color: theme.textMuted }} className="text-[11px]">
-                        Re-parse filename with AI to search official Jellyfin posters, or force-replace with Workers AI.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setFixMismatchOpen(false)}
-                      style={{ color: theme.textMuted }}
-                      className="p-1 rounded hover:opacity-80"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={Boolean(mismatchBusy)}
-                      onClick={handleMismatchAiJellyfinSearch}
-                      style={{ backgroundColor: theme.accent, color: theme.accentText }}
-                      className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold disabled:opacity-50 active:scale-95 transition-all"
-                    >
-                      <Search className={`h-3.5 w-3.5 ${mismatchBusy === 'search' ? 'animate-spin' : ''}`} />
-                      {mismatchBusy === 'search'
-                        ? 'Parsing & Searching...'
-                        : 'AI Parse + Search Jellyfin'}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={Boolean(mismatchBusy)}
-                      onClick={handleMismatchForceAi}
-                      style={{
-                        backgroundColor: theme.surface,
-                        color: theme.textPrimary,
-                        borderColor: theme.border
-                      }}
-                      className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border disabled:opacity-50 active:scale-95 transition-all"
-                    >
-                      <Sparkles style={{ color: theme.accent }} className={`h-3.5 w-3.5 ${mismatchBusy === 'force' ? 'animate-spin' : ''}`} />
-                      {mismatchBusy === 'force'
-                        ? 'Replacing with AI...'
-                        : 'Force Replace with Workers AI'}
-                    </button>
-                  </div>
-
-                  {mismatchParsed && (
-                    <p style={{ color: theme.textSecondary }} className="text-[11px]">
-                      AI parsed: <strong>{mismatchParsed.cleanTitle}</strong>
-                      {mismatchParsed.year ? ` (${mismatchParsed.year})` : ''}
-                    </p>
-                  )}
-
-                  {mismatchResults.length > 0 && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pt-1">
-                      {mismatchResults.map((cand) => (
-                        <div
-                          key={cand.id}
-                          style={{ backgroundColor: theme.surface, borderColor: theme.border }}
-                          className="flex items-center gap-3 rounded-xl border p-2.5"
-                        >
-                          {cand.posterUrl ? (
-                            <img
-                              src={cand.posterUrl}
-                              alt={cand.name}
-                              className="h-16 w-11 rounded-md object-cover flex-shrink-0"
-                            />
-                          ) : (
-                            <div
-                              style={{ backgroundColor: theme.inputBg }}
-                              className="h-16 w-11 rounded-md flex items-center justify-center flex-shrink-0 text-[10px]"
-                            >
-                              No Art
-                            </div>
-                          )}
-                          <div className="flex-1 min-w-0">
-                            <p style={{ color: theme.textPrimary }} className="text-xs font-extrabold truncate">
-                              {cand.name}
-                            </p>
-                            <p style={{ color: theme.textMuted }} className="text-[10px]">
-                              {cand.year || 'Unknown year'} • {cand.searchProviderName}
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const patch = {
-                                  Name: cand.name,
-                                  ProductionYear: cand.year || item.ProductionYear,
-                                  Overview: cand.overview || mismatchParsed?.synopsis || item.Overview,
-                                  manualMatch: true,
-                                  _metaResolved: true,
-                                  ...(cand.posterUrl ? { PosterUrl: cand.posterUrl } : {}),
-                                  ...(cand.backdropUrl ? { BackdropUrl: cand.backdropUrl } : {})
-                                };
-                                onApplyAiUpdate?.(
-                                  item.Id,
-                                  patch,
-                                  `Applied official Jellyfin match for "${cand.name}"`
-                                );
-                                setFixMismatchOpen(false);
-                              }}
-                              style={{ backgroundColor: theme.accent, color: theme.accentText }}
-                              className="mt-1.5 rounded-lg px-2.5 py-1 text-[10px] font-extrabold"
-                            >
-                              Apply Official Match
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {aiWorkerUrl && (
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={Boolean(aiBusyAction)}
-                    onClick={handleAiCleanMetadata}
-                    style={{
-                      backgroundColor: theme.inputBg,
-                      color: theme.textPrimary,
-                      borderColor: theme.border
-                    }}
-                    className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border disabled:opacity-50 active:scale-95 transition-all"
-                  >
-                    <Sparkles style={{ color: theme.accent }} className={`h-3.5 w-3.5 ${aiBusyAction === 'metadata' ? 'animate-spin' : ''}`} />
-                    {aiBusyAction === 'metadata' ? 'Cleaning...' : 'Clean Metadata (AI)'}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={Boolean(aiBusyAction)}
-                    onClick={handleAiGenerateArt}
-                    style={{
-                      backgroundColor: theme.inputBg,
-                      color: theme.textPrimary,
-                      borderColor: theme.border
-                    }}
-                    className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border disabled:opacity-50 active:scale-95 transition-all"
-                  >
-                    <ImagePlus style={{ color: theme.accent }} className={`h-3.5 w-3.5 ${aiBusyAction === 'artwork' ? 'animate-pulse' : ''}`} />
-                    {aiBusyAction === 'artwork' ? 'Generating...' : 'Generate AI Art'}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={Boolean(aiBusyAction)}
-                    onClick={handleAiAnalyzeThumbnail}
-                    style={{
-                      backgroundColor: theme.inputBg,
-                      color: theme.textPrimary,
-                      borderColor: theme.border
-                    }}
-                    className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border disabled:opacity-50 active:scale-95 transition-all"
-                  >
-                    <Eye style={{ color: theme.accent }} className={`h-3.5 w-3.5 ${aiBusyAction === 'vision' ? 'animate-pulse' : ''}`} />
-                    {aiBusyAction === 'vision' ? 'Analyzing...' : 'Analyze Thumbnail (AI)'}
-                  </button>
-                </div>
-              )}
-
               {aiError && (
                 <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-semibold text-red-400">
                   {aiError}
-                </div>
-              )}
-
-              {visionResult && (
-                <div
-                  style={{ backgroundColor: theme.inputBg, borderColor: theme.border }}
-                  className="mt-3 rounded-xl border p-3.5 space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span style={{ color: theme.accent }} className="text-xs font-extrabold flex items-center gap-1.5">
-                      <Eye className="h-3.5 w-3.5" /> AI Thumbnail Analysis
-                      {visionResult.mood ? ` • ${visionResult.mood}` : ''}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setVisionResult(null)}
-                      style={{ color: theme.textMuted }}
-                      className="p-1 rounded hover:opacity-80"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  {visionResult.sceneDescription && (
-                    <p style={{ color: theme.textSecondary }} className="text-xs leading-relaxed">
-                      {visionResult.sceneDescription}
-                    </p>
-                  )}
-                  {Array.isArray(visionResult.sceneTags) && visionResult.sceneTags.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {visionResult.sceneTags.map((tag) => (
-                        <span
-                          key={tag}
-                          style={{
-                            backgroundColor: theme.accentSoft,
-                            color: theme.accent,
-                            borderColor: theme.accent
-                          }}
-                          className="rounded-md border px-2 py-0.5 text-[10px] font-bold"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {visionResult.suggestedSummary && (
-                    <div className="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <p style={{ color: theme.textMuted }} className="text-[11px] italic">
-                        Suggested summary: {visionResult.suggestedSummary}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onApplyAiUpdate?.(
-                            item.Id,
-                            { Overview: visionResult.suggestedSummary },
-                            `Applied AI summary for "${item.Name}"`
-                          )
-                        }
-                        style={{ backgroundColor: theme.accent, color: theme.accentText }}
-                        className="rounded-lg px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap self-start sm:self-auto"
-                      >
-                        Use Summary
-                      </button>
-                    </div>
-                  )}
                 </div>
               )}
             </div>

@@ -32,14 +32,18 @@ import {
   ArrowUpCircle
 } from 'lucide-react';
 import {
+  applyJellyfinRemoteMatch,
   clearEndpointResolutionCache,
   connectToNas,
   DEFAULT_JELLYFIN_API_KEY,
   fetchSmbLibraryItems,
   fetchWebDavLibraryItems,
   fetchJellyfinLibraryItems,
+  lookupJellyfinItemId,
   normalizeServerUrl,
   QUALITY_PRESETS,
+  refreshJellyfinAllLibraries,
+  refreshJellyfinCategoryLibrary,
   resolveActiveBaseUrlWithInfo,
   resolveActiveJellyfinUrl,
   searchJellyfinRemoteMatch,
@@ -81,7 +85,7 @@ import VideoPlayerModal from './VideoPlayerModal';
 // ============================================================================
 // APP VERSION (Bump this when releasing a new APK / OTA update)
 // ============================================================================
-const CURRENT_APP_VERSION = '1.3.15';
+const CURRENT_APP_VERSION = '1.3.16';
 
 // ============================================================================
 // 8 CONTRAST-VERIFIED THEMES (Dark & Light modes with guaranteed readability)
@@ -984,6 +988,8 @@ export default function App() {
   );
 
   // Trigger manual NAS folder scan
+  const [refreshingScope, setRefreshingScope] = useState('');
+
   const handleManualFolderScan = async () => {
     if (
       nasConfig.mode === 'smb' ||
@@ -994,6 +1000,41 @@ export default function App() {
     } else {
       setActiveTab('settings');
       setNewArrivalBanner('Connect your UGREEN NAS in Settings to load your shows and movies.');
+    }
+  };
+
+  const handleRefreshAllLibraries = async () => {
+    if (refreshingScope) return;
+    setRefreshingScope('all');
+    try {
+      await refreshJellyfinAllLibraries(nasConfig, networkType).catch(() => {});
+      await syncNasLibrary(nasConfig, false);
+      setNewArrivalBanner('All libraries refreshed!');
+    } catch (err) {
+      setNewArrivalBanner(err?.message || 'Failed to refresh all libraries.');
+    } finally {
+      setRefreshingScope('');
+    }
+  };
+
+  const handleRefreshCategoryLibrary = async (tabType) => {
+    if (refreshingScope) return;
+    const scope = tabType === 'movies' ? 'movies' : 'shows';
+    setRefreshingScope(scope);
+    try {
+      await refreshJellyfinCategoryLibrary(
+        nasConfig,
+        scope === 'movies' ? 'movies' : 'tvshows',
+        networkType
+      ).catch(() => {});
+      await syncNasLibrary(nasConfig, false);
+      setNewArrivalBanner(
+        scope === 'movies' ? 'Movies library refreshed!' : 'TV Shows library refreshed!'
+      );
+    } catch (err) {
+      setNewArrivalBanner(err?.message || `Failed to refresh ${scope} library.`);
+    } finally {
+      setRefreshingScope('');
     }
   };
 
@@ -1614,6 +1655,33 @@ export default function App() {
                   )}
 
                   <div className="space-y-8 px-4 sm:px-8 mt-6">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 style={{ color: theme.textPrimary }} className="text-lg font-black">
+                          Library Dashboard
+                        </h2>
+                        <p style={{ color: theme.textMuted }} className="text-xs">
+                          {items.length} titles • Last checked {lastCheckedTime}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={Boolean(refreshingScope)}
+                        onClick={handleRefreshAllLibraries}
+                        style={{
+                          backgroundColor: theme.surface,
+                          color: theme.accent,
+                          borderColor: theme.border
+                        }}
+                        className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold border shadow-sm disabled:opacity-60 active:scale-95 transition-all"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${refreshingScope === 'all' ? 'animate-spin' : ''}`}
+                        />
+                        {refreshingScope === 'all' ? 'Refreshing...' : 'Refresh All Libraries'}
+                      </button>
+                    </div>
+
                     {continueWatching.length > 0 && (
                       <section>
                         <div className="flex items-center justify-between mb-3">
@@ -1724,16 +1792,26 @@ export default function App() {
                     </div>
 
                     <button
-                      onClick={handleManualFolderScan}
+                      type="button"
+                      disabled={Boolean(refreshingScope)}
+                      onClick={() => handleRefreshCategoryLibrary(activeTab)}
                       style={{
                         backgroundColor: theme.surface,
                         color: theme.accent,
                         borderColor: theme.border
                       }}
-                      className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold border shadow-sm"
+                      className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold border shadow-sm disabled:opacity-60 active:scale-95 transition-all"
                     >
-                      <RefreshCw className={`h-3.5 w-3.5 ${scanningFolders ? 'animate-spin' : ''}`} />
-                      Scan Folder for Updates
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${
+                          refreshingScope === activeTab || scanningFolders ? 'animate-spin' : ''
+                        }`}
+                      />
+                      {refreshingScope === activeTab
+                        ? 'Refreshing...'
+                        : activeTab === 'movies'
+                          ? 'Refresh Movies'
+                          : 'Refresh Shows'}
                     </button>
                   </div>
 
@@ -2729,31 +2807,99 @@ export default function App() {
         onSearchJellyfinRemote={async (targetItem, query, year) =>
           await searchJellyfinRemoteMatch(nasConfig, targetItem, query, year, networkType)
         }
-        onForceAiReplace={async (targetItem) => {
-          const aiMeta = await fetchAiCleanMetadata(targetItem);
-          const withMeta = applyAiMetadataToItem(targetItem, aiMeta);
-          const [posterUrl, backdropUrl] = await Promise.all([
-            fetchAndStoreAiArtwork(withMeta, 'poster').catch(() => ''),
-            fetchAndStoreAiArtwork(withMeta, 'backdrop').catch(() => '')
-          ]);
-          const patch = {
-            Name: withMeta.Name,
-            ProductionYear: withMeta.ProductionYear,
-            Genres: withMeta.Genres,
-            Overview: withMeta.Overview,
-            _aiMetaApplied: true,
-            ...(posterUrl ? { PosterUrl: posterUrl, _aiPosterApplied: true } : {}),
-            ...(backdropUrl ? { BackdropUrl: backdropUrl, _aiBackdropApplied: true } : {})
+        onDeepAiFix={async (targetItem, setStatus) => {
+          const applyPatch = (patch) => {
+            setItems((prev) => {
+              const next = prev.map((x) => (x.Id === targetItem.Id ? { ...x, ...patch } : x));
+              saveLibraryToDb(next);
+              return next;
+            });
+            setSelectedItem((prev) =>
+              prev && prev.Id === targetItem.Id ? { ...prev, ...patch } : prev
+            );
           };
-          setItems((prev) => {
-            const next = prev.map((x) => (x.Id === targetItem.Id ? { ...x, ...patch } : x));
-            saveLibraryToDb(next);
-            return next;
+
+          setStatus?.('Identifying title...');
+          const aiMeta = await fetchAiCleanMetadata(targetItem);
+          let workingItem = applyAiMetadataToItem(targetItem, aiMeta);
+          applyPatch({
+            Name: workingItem.Name,
+            ProductionYear: workingItem.ProductionYear,
+            Genres: workingItem.Genres,
+            Overview: workingItem.Overview,
+            _aiMetaApplied: true
           });
-          setSelectedItem((prev) =>
-            prev && prev.Id === targetItem.Id ? { ...prev, ...patch } : prev
-          );
-          setNewArrivalBanner(`Replaced metadata & art with AI for "${patch.Name}"`);
+
+          const hasJellyfin =
+            Boolean(nasConfig.jellyfinLocalUrl || nasConfig.jellyfinRemoteUrl || nasConfig.url) &&
+            Boolean(nasConfig.jellyfinApiKey || nasConfig.token);
+
+          if (hasJellyfin) {
+            setStatus?.('Searching official metadata...');
+            try {
+              const matches = await searchJellyfinRemoteMatch(
+                nasConfig,
+                workingItem,
+                aiMeta.cleanTitle || workingItem.Name,
+                aiMeta.year,
+                networkType
+              );
+              const best = matches[0];
+              if (best) {
+                const activeJfUrl = await resolveActiveJellyfinUrl(nasConfig, networkType).catch(
+                  () => normalizeServerUrl(nasConfig.jellyfinLocalUrl || nasConfig.url || '')
+                );
+                const apiKey = String(nasConfig.jellyfinApiKey || nasConfig.token || '').trim();
+                const jfId =
+                  workingItem.JellyfinItemId ||
+                  (activeJfUrl && apiKey
+                    ? await lookupJellyfinItemId(activeJfUrl, apiKey, workingItem).catch(() => '')
+                    : '');
+                if (jfId) {
+                  await applyJellyfinRemoteMatch(nasConfig, jfId, best, networkType).catch(
+                    () => false
+                  );
+                }
+                const officialPatch = {
+                  Name: best.name || workingItem.Name,
+                  ProductionYear: best.year || workingItem.ProductionYear,
+                  Overview: best.overview || workingItem.Overview,
+                  manualMatch: true,
+                  _metaResolved: true,
+                  ...(best.posterUrl ? { PosterUrl: best.posterUrl } : {}),
+                  ...(best.backdropUrl ? { BackdropUrl: best.backdropUrl } : {})
+                };
+                workingItem = { ...workingItem, ...officialPatch };
+                applyPatch(officialPatch);
+              }
+            } catch {
+              // Continue to artwork fallback if Jellyfin remote search is unreachable
+            }
+          }
+
+          const missingPoster = isMissingArtworkUrl(workingItem.PosterUrl);
+          const missingBackdrop = isMissingArtworkUrl(workingItem.BackdropUrl);
+          if (missingPoster || missingBackdrop) {
+            setStatus?.('Fixing missing artwork...');
+            const [posterUrl, backdropUrl] = await Promise.all([
+              missingPoster
+                ? fetchAndStoreAiArtwork(workingItem, 'poster').catch(() => '')
+                : Promise.resolve(''),
+              missingBackdrop
+                ? fetchAndStoreAiArtwork(workingItem, 'backdrop').catch(() => '')
+                : Promise.resolve('')
+            ]);
+            const artPatch = {
+              ...(posterUrl ? { PosterUrl: posterUrl, _aiPosterApplied: true } : {}),
+              ...(backdropUrl ? { BackdropUrl: backdropUrl, _aiBackdropApplied: true } : {})
+            };
+            if (Object.keys(artPatch).length > 0) {
+              workingItem = { ...workingItem, ...artPatch };
+              applyPatch(artPatch);
+            }
+          }
+
+          setNewArrivalBanner(`Deep AI Search & Fix completed for "${workingItem.Name}"`);
         }}
         onClose={() => setSelectedItem(null)}
       />
